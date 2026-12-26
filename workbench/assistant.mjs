@@ -1,6 +1,7 @@
 // Bounded loopback Ollama transport. The UI never chooses a host, model,
 // tool, system prompt or filename. No model is necessary for slicing.
 import { checkedPlan, round } from './ui/plan.js'
+import { ender, targets } from './external.mjs'
 const endpoint = 'http://127.0.0.1:11434/api/chat'
 export const model = 'qwen3.5:9b'
 const verbs = ['pose','lay_flat','explain','size','slice','base','setup','fit','rotate','reset_pose','scale','infill','layer','supports']
@@ -22,19 +23,23 @@ function scalar(v, max=1e8) {
   if (!Number.isFinite(v) || v<0 || v>max) throw Error('Bad value.')
   return round(v)
 }
-export function context(f) {
+export function context(f,id=ender.id) {
+  // Resolve only a known ID. Never forward arbitrary profile text or a filename.
+  const target=id===ender.id?ender:targets.find(t=>t.id===id)
+  if (!target) throw Error('Unknown printer profile.')
   if (!f || !Array.isArray(f.size) || f.size.length!==3 || typeof f.fitsEnvelope!=='boolean')
     throw Error('No current pose.')
   const s = f.slice
   return { widthXmm:scalar(f.size[0]),depthYmm:scalar(f.size[1]),heightZmm:scalar(f.size[2]), faces:scalar(f.triangles,170000),
     bedFaceMm2:scalar(f.bedFaceAreaMm2,1e14), fitsEnvelope:f.fitsEnvelope,
-    envelopeMm:[215,215,250], profile:'Ender-3, PLA, 0.4 mm, PrusaSlicer', plan:checkedPlan(f.plan),
+    envelopeMm:target.envelopeMm, profile:target.label+', '+target.material+', '+target.nozzleMm+' mm',
+    plan:checkedPlan(f.plan),
     slice:s ? {layers:scalar(s.layerCount), slicerSeconds:s.declaredSeconds==null?null:scalar(s.declaredSeconds),
       slicerGrams:s.declaredGrams==null?null:scalar(s.declaredGrams), partial:s.status==='partial'} : null }
 }
 export function decodeAdvice(raw, query) {
   const r = JSON.parse(raw)
-  if (!verbs.includes(r?.op) || typeof r.reply!=='string' || !Number.isFinite(r.value) ||
+  if (!verbs.includes(r?.op) || Object.keys(r).length!==4 || typeof r.reply!=='string' || !Number.isFinite(r.value) ||
     !['X','Y','Z','none'].includes(r.axis)) throw Error('No structured answer.')
   if (['pose','size','slice','base','setup','fit'].includes(r.op)) return {topic:r.op}
   const clean = r.reply.trim().replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g,' ').slice(0,700)
@@ -81,7 +86,7 @@ export function decodeAdvice(raw, query) {
 }
 export function localAdvisor(send=fetch) {
   let active
-  const advise=async ({query,facts,thread=[]})=>{
+  const advise=async ({query,facts,thread=[],target})=>{
     if (active || typeof query!=='string' || !query.trim() || query.length>600 ||
       !Array.isArray(thread) || thread.length>4 || thread.some(v=>!['user','assistant'].includes(v?.role) ||
         typeof v.content!=='string' || v.content.length>700)) return {unavailable:true}
@@ -94,7 +99,7 @@ export function localAdvisor(send=fetch) {
         body:JSON.stringify({model,stream:false,think:false,keep_alive:'3m',format:schema,
           options:{temperature:0.1,num_ctx:3072,num_predict:200,seed:11,top_p:0.92},
           messages:[{role:'system',content:system},...thread.map(({role,content})=>({role,content})),
-            {role:'user',content:JSON.stringify({current:context(facts),question:query})}]})})
+            {role:'user',content:JSON.stringify({current:context(facts,target),question:query})}]})})
       if (!response.ok) { await response.body?.cancel(); throw Error('Local model unavailable.') }
       const chunks=[]
       let n=0

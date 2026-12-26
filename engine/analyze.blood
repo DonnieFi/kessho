@@ -14,7 +14,7 @@ pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: I
     let job = identity(input)
     let text = validate(input, mut job)
     if job.state == "invalid" { return job }
-    declarations(text, mut job)
+    declarations(text, choice.process_details, mut job)
     if job.state == "invalid" { return job }
     let state = State { tower_action: resolve_tower(policy, mut job) }
     qualify(choice,mut job,mut state)
@@ -26,13 +26,15 @@ pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: I
         let start = at
         let end = std.bytes.next_line(text, mut at)
         line += 1
-        if end - start > LINE_MAX && (!state.prusa || !state.cursor.config || !state.frames.is_empty()) {
+        if end - start > LINE_MAX && ((!state.prusa && !state.p1s) ||
+            !state.cursor.config || !state.frames.is_empty()) {
             invalid(mut job, line, "line-limit")
             return job
         }
         let row = std.text.trim_view(text[start..end])
         if row.starts_with(";") {
             let note = std.text.trim_view(row[1..])
+            if state.p1s && note.starts_with("LAYER:") { continue }
             if state.prusa {
                 if state.frames.is_empty() && note == "prusaslicer_config = begin" { state.cursor.config = true; continue }
                 if state.frames.is_empty() && note == "prusaslicer_config = end" { state.cursor.config = false; continue }
@@ -45,7 +47,8 @@ pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: I
                 }
             }
             if state.action == .Include {
-                marker(note, line, mut state.cursor, mut job)
+                if state.p1s { p1s_marker(note,line,mut state.cursor,mut job) }
+                else { marker(note, line, mut state.cursor, mut job) }
             } else if state.action == .Unknown {
                 annotation(note, line, false, mut state.cursor, mut job)
             }
@@ -66,7 +69,12 @@ pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: I
         commands += 1
         let code = opcode(body)
         let args = std.text.trim_view(body[code.len()..])
+        if state.p1s && p1s_condition(code,args,line,mut state,mut job) { continue }
         if code == "SET_CONDITION" || code == "SET_CONDITION_END" {
+            if state.p1s && args.starts_with("A=P1S_") {
+                invalid(mut job,line,"malformed-condition")
+                return job
+            }
             condition(args.to_owned(), code == "SET_CONDITION_END", line, mut state, mut job)
             continue
         }
@@ -117,6 +125,7 @@ priv fn dispatch(code: str, args: str, line: u64, mut state: State, mut job: Job
     } else if code == "M6211" || tool_word(code) {
         selection(code, args, line, mut state, mut job)
     } else if code == "G180" || code == "BED_MESH_CALIBRATE" ||
+        (state.prusa && code == "G29" && args.is_empty() && fact(job,"printer_model") == "ENDER3BLTOUCH") ||
         (state.griffin && code == "G280" && args == "S1") {
         lose_position(mut state)
         job.motion_known = false

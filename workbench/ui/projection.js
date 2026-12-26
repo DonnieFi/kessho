@@ -25,7 +25,7 @@ export function inScope(d, p) {
 }
 
 export function matches(d, p) {
-  return inScope(d, p) && (p.fresh || d.nonDeposit) &&
+  return inScope(d, p) && (p.trace || d.nonDeposit) &&
     (!d.feature || d.feature === p.m.feature) && (d.tool == null || d.tool === p.m.tool)
 }
 
@@ -43,33 +43,48 @@ export function hasSegment(m) {
   return !!(m.xyz && a && b && (a.x!==b.x || a.y!==b.y || a.z!==b.z))
 }
 
-function indexPaths(job) {
-  const roles = new Map(job.buckets.map(b => [b.tool + '/' + b.feature, b.group]))
+// Conditional AMS setup can leave the logical tool and recovery state
+// unresolved. A positive signed E command is still available for display,
+// but it must never contribute to an advance or a material estimate.
+const positiveEOnly=job=>!job.advances_known &&
+  !!job.facts?.some(f=>f.key==='import_printer' && f.value==='p1s')
+const trace=(m,positive)=>positive ? m.layer>0 && m.e_nm>0 : m.advance_nm>0
+export function hasPreviewPath(job) {
+  const positive=positiveEOnly(job)
+  return job.moves.some(m=>trace(m,positive) && hasSegment(m))
+}
+
+function indexPaths(job,positive) {
+  const roles = positive?new Map(job.facts.filter(f=>f.key.startsWith('role:')).map(f=>[f.key.slice(5),f.value])):
+    new Map(job.buckets.map(b => [b.tool + '/' + b.feature, b.group]))
   const paths = []
   for (const m of job.moves) {
     const a = m.from_nm, b = m.to_nm
     if (!hasSegment(m)) continue
     const v = p => [p.x / 1e6, p.y / 1e6, p.z / 1e6]
-    paths.push({ m, a: v(a), b: v(b), fresh: m.advance_nm > 0,
-      group: roles.get(m.tool + '/' + m.feature) || 'other',
+    paths.push({ m, a: v(a), b: v(b), trace: trace(m,positive),
+      group: roles.get(positive?m.feature:m.tool + '/' + m.feature) || 'other',
       index: m.layer === 0 ? -1 : markerAt(job.layers, m.line) })
   }
   return paths
 }
 
 export function project(job, input) {
-  const paths = job.state === 'invalid' ? [] : indexPaths(job)
-  const d = { job, source: linesFor(job, input.bytes), paths,
+  const positive=positiveEOnly(job)
+  const paths = job.state === 'invalid' ? [] : indexPaths(job,positive)
+  const d = { job, source: linesFor(job, input.bytes), paths, positive,
     name: input.name, sample: input.sample, camera: home(),
-    scope: !input.sample && paths.some(p => p.fresh && p.group === 'part') ? 'part' : 'plate',
+    scope: !input.sample && paths.some(p => p.trace && p.group === 'part') ? 'part' : 'plate',
     mode: input.sample ? 'paths' : 'cut', clip: 0.47, feature: '', tool: null,
-    nonDeposit: !paths.some(p => p.fresh), index: -1, pick: null, focus: null }
+    nonDeposit: !paths.some(p => p.trace), index: -1, pick: null, focus: null }
   if (!valid(d)) return d
   // A scrub should touch one layer, not scan a hundred thousand motions.
   d.byLayer = new Map()
+  if (positive) d.traceCounts = new Uint32Array(job.layers.length)
   for (const p of paths) {
     if (!d.byLayer.has(p.index)) d.byLayer.set(p.index, [])
     d.byLayer.get(p.index).push(p)
+    if (positive && p.trace && p.index>=0) d.traceCounts[p.index]++
   }
   const middle = Math.max(0, Math.ceil(job.layers.length / 2) - 1)
   const sparse = job.layers.findIndex(l => l.buckets.some(b => b.feature === 'Sparse infill'))
@@ -85,8 +100,8 @@ export function visibleLayer(d) {
 export function seek(d, index) {
   d.index = Math.min(d.job.layers.length - 1, Math.max(0, index))
   const visible = visibleLayer(d)
-  const sparse = visible.filter(p => p.m.feature === 'Sparse infill' && p.fresh)
-  const candidates = sparse.length ? sparse : visible.filter(p => p.fresh)
+  const sparse = visible.filter(p => p.m.feature === 'Sparse infill' && p.trace)
+  const candidates = sparse.length ? sparse : visible.filter(p => p.trace)
   // Prefer a point in the revealed half, not the first command under a cap.
   const center = p => p.a[0] + p.b[0]
   candidates.sort((a,b) => center(a) - center(b))
@@ -100,7 +115,7 @@ export function seek(d, index) {
 // the next resolved positive path before another logical selection.
 export function following(d, event) {
   const next = d.job.selections.find(e => e.line > event.line && e.kind !== 'confirm')
-  return d.paths.find(p => p.fresh && p.m.line > event.line &&
+  return d.paths.find(p => p.m.advance_nm>0 && p.m.line > event.line &&
     (!next || p.m.line < next.line) && p.m.tool === event.target)
 }
 
@@ -119,7 +134,7 @@ export function choose(d, type, item) {
     if (!matches(d, d.focus)) {
       d.feature = ''
       d.tool = null
-      if (!d.focus.fresh) d.nonDeposit = true
+      if (!d.focus.trace) d.nonDeposit = true
     }
   }
 }

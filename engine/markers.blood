@@ -8,6 +8,7 @@ pub struct Cursor {
     pub z_line: u64 = 0,
     pub feature: str = "Unknown",
     pub feature_line: u64 = 0,
+    pub type_marker: bool = false,
     pub object_line: u64 = 0,
     pub flush_line: u64 = 0,
 }
@@ -26,6 +27,17 @@ pub fn feature_group(name: str) -> str {
         "Solid infill" | "Top solid infill" | "Gap fill" => "part",
         "Custom" | "Brim" | "Skirt" | "Skirt/Brim" | "SKIRT" => "other",
         _ => "unclassified",
+    }
+}
+
+// PrusaSlicer 2.9.2 emits TYPE on a role change. WIDTH and HEIGHT vary
+// independently. Only recognized path roles can continue into a new layer.
+priv fn prusa_path(name: str) -> bool {
+    match name {
+        "Perimeter" | "External perimeter" | "Overhang perimeter" | "Internal infill" |
+        "Solid infill" | "Top solid infill" | "Bridge infill" | "Gap fill" | "Ironing" |
+        "Support material" | "Support material interface" | "Skirt/Brim" => true,
+        _ => false,
     }
 }
 
@@ -63,12 +75,16 @@ pub fn annotation(s: str, line: u64, certain: bool, mut cursor: Cursor, mut job:
     if cursor.config { return }
     if s == "CONFIG_BLOCK_START" { cursor.config = certain }
     else if s == "LAYER_CHANGE" || s == "CHANGE_LAYER" {
+        let continued = certain && s == "LAYER_CHANGE" && cursor.layer > 0 && cursor.pending == 0 &&
+            cursor.type_marker && prusa_path(cursor.feature) && fact(job,"import_slicer") == "prusa"
         if cursor.pending > 0 && certain { issue(mut job, cursor.pending, "missing-layer", "LAYER", "geometry") }
         if cursor.pending > 0 || !certain { clear_height(mut cursor) }
         cursor.pending = if certain { line } else { 0 }
         if !certain { cursor.layer = 0 }
-        cursor.feature = "Unknown"
-        cursor.feature_line = 0
+        if !continued {
+            cursor.feature = "Unknown"
+            cursor.feature_line = 0
+        }
     } else if s.starts_with("Z:") || s.starts_with("Z_HEIGHT:") {
         if !certain {
             clear_height(mut cursor)
@@ -96,6 +112,7 @@ pub fn annotation(s: str, line: u64, certain: bool, mut cursor: Cursor, mut job:
         cursor.layer = 0
         clear_height(mut cursor)
     } else if s.starts_with("TYPE:") || s.starts_with("FEATURE:") {
+        cursor.type_marker = certain && s.starts_with("TYPE:")
         if !certain {
             cursor.feature = "Unknown"
             cursor.feature_line = 0

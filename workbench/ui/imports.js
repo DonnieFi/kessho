@@ -1,16 +1,19 @@
 import { $, box, button, dialog, el, glyph, letter, select, span, text } from './dom.js'
 
-const slicers = { elegoo: 'ElegooSlicer 1.5.3.5', cura: 'Cura 5.0.0', prusa: 'PrusaSlicer 2.9.2' }
-export const printers = { cc2: 'Centauri Carbon 2', ender3: 'Creality Ender-3',
+const slicers = { elegoo: 'ElegooSlicer 1.5.3.5', orca: 'OrcaSlicer 2.5.4',
+  bambu: 'Bambu Studio 02.09.02.65', cura: 'Cura 5.0.0', prusa: 'PrusaSlicer 2.9.2' }
+export const printers = { cc2: 'Centauri Carbon 2', p1s: 'Bambu Lab P1S', ender3: 'Creality Ender-3',
   neptune3: 'Elegoo Neptune-3', s5: 'Ultimaker S5', s7: 'Ultimaker S7' }
 
-export function profileFields(i, label, profile = {}) {
+export function profileFields(i, label, profile = {}, locked = false) {
   const field = (key, options) => select(key + ' ' + letter(i), profile[key.toLowerCase()] || 'auto',
     [['auto', 'Detect from export'], ...Object.entries(options)], () => {})
   const slicer = field('Slicer', slicers)
   const printer = field('Printer', printers)
+  slicer.disabled=printer.disabled=locked
   const node = box('profile-fields', el('label', {}, 'Label ' + letter(i) + ' · display only', label),
-    el('label', {}, 'Slicer ' + letter(i), slicer), el('label', {}, 'Printer ' + letter(i), printer))
+    el('label', {}, 'Slicer ' + letter(i), slicer), el('label', {}, 'Printer ' + letter(i), printer),
+    locked?span('hint','Printer and slicer fixed by the local slice.'):null)
   return { node, read: () => ({ slicer: slicer.value, printer: printer.value }) }
 }
 
@@ -28,6 +31,18 @@ export const reasons = {
   'missing-slicer': 'The printer or dialect needs a slicer header. Choose the original, unmodified export.',
   'unsupported-slicer-version': 'This version is outside the verified import profiles.',
   'ambiguous-slicer': 'The export has conflicting slicer declarations.'
+}
+
+export function importReason(job) {
+  const issue=job.issues.at(-1)
+  if (issue?.code==='unsupported-printer') {
+    const declaration=job.facts.find(f=>f.line===issue.line &&
+      ['printer_model','target_machine','printer_hint','printer_settings_id'].includes(f.key))
+    const id=declaration?.value
+    if (id && /^[a-z0-9 ._()+-]{1,72}$/i.test(id))
+      return 'Unsupported printer “'+id+'” at L'+issue.line+'. A manual selection cannot override a declared printer. Choose an export from a verified profile.'
+  }
+  return reasons[issue?.code]
 }
 
 function expand(base64) {

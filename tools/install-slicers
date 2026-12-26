@@ -1,0 +1,153 @@
+#!/usr/bin/env -S python3 -IB
+"""Local installation for Studio. No system changes or vendored profiles."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "workbench"))
+from slicers import (IMAGES, INSTALL, MIB, PRINTERS, PRESETS, encode,
+                     image_copy, read_file, require, sandbox)
+
+RELEASES = {
+    "elegoo": "elegooofficial/ElegooSlicer/releases/download/v1.5.3.5/ElegooSlicer_Linux_V1.5.3.5.AppImage",
+    "bambu": "bambulab/BambuStudio/releases/download/v02.09.02.65/BambuStudio_ubuntu24.04-v02.09.02.65-20261208142859.AppImage",
+    "orca": "OrcaSlicer/OrcaSlicer/releases/download/v2.5.4/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage",
+}
+STOCK = "https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/v2.5.4/resources/profiles/"
+
+
+def fetch(url, path, limit):
+    path.parent.mkdir(exist_ok=True, parents=True)
+    subprocess.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https", "-fsSL",
+                    "--retry", "2", "--max-time", "360", "--max-filesize", str(limit),
+                    "--output", str(path), url], check=True)
+
+
+def orca_profiles(cache, download):
+    # The Linux AppImage bundles compiled profiles. Only use these exact
+    # JSON ancestors from the matching release tag, never user presets.
+    base = cache / "orca-profiles"
+
+    def get(line):
+        digest, relative = line.split("  ", 1)
+        path = base / relative
+        if download:
+            fetch(STOCK + quote(relative), path, MIB)
+        require(hashlib.sha256(read_file(path, MIB)).hexdigest() == digest,
+                "OrcaSlicer profile checksum failed.")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(get, (ROOT / "tools/orca-profiles.sha256").read_text().splitlines()))
+    return base
+
+
+def stock(profiles, printer):
+    model, vendor, *_ = PRINTERS[printer]
+    pins = {}
+
+    def load(relative):
+        path = (profiles / relative).resolve(strict=True)
+        require(path.is_relative_to(profiles) and path.suffix == ".json", "Invalid stock profile.")
+        data = read_file(path, MIB)
+        pins[relative] = hashlib.sha256(data).hexdigest()
+        return json.loads(data)
+
+    index = load(vendor + ".json")
+
+    def resolve(kind, name):
+        paths = {entry["name"]: entry["sub_path"] for entry in index[kind + "_list"]}
+
+        def merge(key, parents):
+            require(key not in parents and len(parents) < 16, "Bad profile inheritance.")
+            raw = load(vendor + "/" + paths[key])
+            require(raw["name"] == key and not raw.get("post_process"), "Unexpected profile or hook.")
+            parent = raw.pop("inherits", None)
+            chain = (*parents, key)
+            values = merge(parent, chain) if parent else {}
+            # P1S has separate, model-specific startup and filament templates.
+            for include in raw.pop("include", []):
+                values.update(merge(include, chain))
+            values.update(raw)
+            return values
+
+        return merge(name, ())
+
+    machine = resolve("machine", model + " 0.4 nozzle")
+    process = resolve("process", machine["default_print_profile"])
+    filament = resolve("filament", machine["default_filament_profile"][0])
+    require(machine["printer_model"] == model and machine["nozzle_diameter"] == ["0.4"] and
+            filament["filament_type"] == ["PLA"], "Unexpected native preset.")
+    for profile in (process, filament):
+        require(machine["name"] in profile["compatible_printers"], "Incompatible native preset.")
+    return encode(dict(machine=machine, process=process, filament=filament, sources=pins))
+
+
+def install(cache, download):
+    INSTALL.parent.mkdir(exist_ok=True, mode=0o700)
+    require(not INSTALL.exists() and not INSTALL.is_symlink(), "Slicer directory exists. Use --check.")
+    with tempfile.TemporaryDirectory(dir=INSTALL.parent, prefix=".slicers-") as tmp:
+        work = Path(tmp)
+        staged = work / "install"
+        staged.mkdir()
+        if download:
+            cache = work / "downloads"
+        for engine, url in RELEASES.items():
+            print("Preparing", *IMAGES[engine][:2], flush=True)
+            filename = engine + ".AppImage"
+            image = staged / filename
+            if download:
+                fetch("https://github.com/" + url, cache / filename, 256*MIB)
+            image_copy(cache / filename, image, engine)
+            if engine == "orca":
+                profiles = orca_profiles(cache, download)
+            else:
+                unpack = work / engine
+                unpack.mkdir()
+                subprocess.run([*sandbox(image, unpack), "--", "/slicer.AppImage", "--appimage-extract"],
+                               env={}, timeout=120, stdout=subprocess.DEVNULL, check=True)
+                profiles = unpack / "squashfs-root/resources/profiles"
+            for target, pin in PRESETS.items():
+                code, printer = target.split("-")
+                if code != engine:
+                    continue
+                data = stock(profiles, printer)
+                require(hashlib.sha256(data).hexdigest() == pin, "Unexpected resolved profile for " + target)
+                (staged / (target + ".json")).write_bytes(data)
+        staged.rename(INSTALL)
+
+
+def verify():
+    for engine, (name, version, digest) in IMAGES.items():
+        path = INSTALL / (engine + ".AppImage")
+        require(path.is_file() and not path.is_symlink() and os.access(path, os.X_OK), "Missing slicer image.")
+        with path.open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == digest, "Local slicer checksum failed.")
+        print("Verified", name, version)
+    for target, digest in PRESETS.items():
+        data = read_file(INSTALL / (target + ".json"), MIB)
+        require(hashlib.sha256(data).hexdigest() == digest, "Wrong profile for " + target)
+        print("Verified", target)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--download", action="store_true", help="fetch the three pinned releases and Orca stock JSON")
+    group.add_argument("--from", dest="cache", type=Path, help="use a local asset directory, no downloads")
+    group.add_argument("--check", action="store_true", help="recheck the installed images and all four presets")
+    args = parser.parse_args()
+    try:
+        if not args.check:
+            install(args.cache.resolve(strict=True) if args.cache else None, args.download)
+        verify()
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f"Studio slicer installation failed. {error}")

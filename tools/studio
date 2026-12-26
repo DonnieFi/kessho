@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Launch the offline desktop with the reviewed CC2 and P1S engines.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -z ${KESSHO_CHROMIUM_EXECUTABLE:-} && -x /usr/lib/chromium/chromium ]]; then
+  export KESSHO_CHROMIUM_EXECUTABLE=/usr/lib/chromium/chromium
+fi
+args=(--studio --slicers)
+if [[ -f build/vortex42/Vortex-42-side.stl ]] && [[ " $* " != *" --vortex "* ]]; then
+  args+=(--vortex)
+fi
+exec node workbench/host.mjs "${args[@]}" "$@"

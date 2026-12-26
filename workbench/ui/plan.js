@@ -7,7 +7,8 @@ export const layers = [0.15,0.2,0.25]
 export const fills = [10,15,20,30]
 export const round = n => Math.round(n*1000)/1000
 export const mm3 = size => size.map(round).join(' × ') + ' mm'
-export const fits = ([x,y,z]) => x <= 215 && y <= 215 && z <= 250
+const defaultEnvelope = [215,215,250]
+export const fits = (size,target) => (target?.envelopeMm ?? defaultEnvelope).every((max,i)=>size[i]<=max)
 export const same = (a,b) => JSON.stringify(a) === JSON.stringify(b)
 
 function exact(v, fields) {
@@ -31,17 +32,29 @@ export function settings({layer,infill,support}) {
   return {layer,infill,support}
 }
 
-// Contact is the area of coplanar mesh triangles, not adhesion or brim area.
-export function preview(mesh, plan) {
-  const p = checkedPlan(plan)
-  const { vertices, size, metrics } = poseMesh(mesh,p.rotation,p.scale)
-  return { vertices, size, inside: fits(size), base: round(metrics.contactArea) }
+// Keep unsupported choices visible until the user changes them.
+export function setupIssue(plan,target) {
+  if (!target) return ''
+  const changes=[]
+  if (!target.layers.includes(plan.layer)) changes.push('layer height')
+  if (!target.fills.includes(plan.infill)) changes.push('infill')
+  if (plan.support && !target.supports) changes.push('supports')
+  return changes.length?'Change '+changes.join(', ')+' for '+target.slicerName+'.':''
 }
 
-export function summary(mesh, p, view = preview(mesh,p), slice = null) {
+// Contact is the area of coplanar mesh triangles, not adhesion or brim area.
+export function preview(mesh, plan, target) {
+  const p = checkedPlan(plan)
+  const { vertices, size, metrics } = poseMesh(mesh,p.rotation,p.scale)
+  return { vertices, size, inside: fits(size,target), base: round(metrics.contactArea) }
+}
+
+export function summary(mesh, p, view = preview(mesh,p), slice = null, target) {
   return { schema:'kessho.model/1', units:'mm', triangles:mesh.length/9,
-    size:view.size.map(round), bedFaceAreaMm2:view.base, fitsEnvelope:view.inside,
-    profile:'Ender-3 · PrusaSlicer · PLA · 0.4 mm nozzle', envelopeMm:[215,215,250],
+    size:view.size.map(round), bedFaceAreaMm2:view.base, fitsEnvelope:fits(view.size,target),
+    profile:target ? [target.printerName,target.slicerName+' '+target.version,target.material,
+      target.nozzleMm+' mm nozzle'].join(' · ') : 'Ender-3 · PrusaSlicer · PLA · 0.4 mm nozzle',
+    envelopeMm:[...(target?.envelopeMm ?? defaultEnvelope)],
     plan:checkedPlan(p), slice }
 }
 
@@ -52,13 +65,13 @@ export function sliceFacts(job) {
     status:job.state, findings:job.issues.length }
 }
 
-function flatter(mesh, p) {
+function flatter(mesh, p, target) {
   // Test both signs. If heights match, prefer a broad coplanar face. We
   // don't claim this is best for strength, quality or unsupported regions.
   const candidates = [p.rotation,[0,0,0],[180,0,0],[90,0,0],[-90,0,0],[0,90,0],[0,-90,0]]
   let winner
   for (const rotation of candidates) {
-    const {size,base,inside} = preview(mesh,{...p,rotation})
+    const {size,base,inside} = preview(mesh,{...p,rotation},target)
     if (!inside) continue
     if (!winner || size[2] < winner.height-1e-4 ||
       (Math.abs(size[2]-winner.height) <= 1e-4 && base > winner.base+.001))
@@ -68,7 +81,7 @@ function flatter(mesh, p) {
   return winner.rotation
 }
 
-export function propose(mesh, plan, action) {
+export function propose(mesh, plan, action, target) {
   const start = checkedPlan(plan)
   const next = {...start,rotation:start.rotation.slice()}
   if (!action || typeof action !== 'object') throw Error('Choose a preparation action.')
@@ -85,7 +98,7 @@ export function propose(mesh, plan, action) {
     }
     case 'lay_flat':
       exact(action,['op'])
-      next.rotation = flatter(mesh,next)
+      next.rotation = flatter(mesh,next,target)
       title = 'Lay the part flat'
       break
     case 'reset_pose':
@@ -117,7 +130,11 @@ export function propose(mesh, plan, action) {
     default: throw Error('This is not an allowed preparation action.')
   }
   const result = checkedPlan(next)
-  const {size,inside,base} = preview(mesh,result)
+  if (target && (action.op==='layer'&&!target.layers.includes(result.layer) ||
+      action.op==='infill'&&!target.fills.includes(result.infill) ||
+      action.op==='supports'&&result.support&&!target.supports))
+    throw Error(setupIssue(result,target))
+  const {size,inside,base} = preview(mesh,result,target)
   return { title, plan:result, size:size.map(round), inside, base, changed:!same(start,result) }
 }
 
@@ -126,12 +143,12 @@ export const compactTime = s => s == null ? 'unknown' :
 export function answer(f, topic) {
   const [x,y,z] = f.size
   switch (topic) {
-    case 'envelope': return 'The Ender-3 preparation envelope is 215 × 215 × 250 mm. This is the working limit for the part, not the physical plate size or a clearance guarantee.'
+    case 'envelope': return 'The '+f.profile.split(' · ')[0]+' preparation envelope is '+mm3(f.envelopeMm)+'. Check support clearance and the physical plate separately.'
     case 'size': return 'X ' + x + ' × Y ' + y + ' × Z ' + z + ' mm. ' +
       (f.fitsEnvelope ? 'It fits the preparation envelope.' : 'It exceeds the preparation envelope.') +
       ' STL has no units; this assumes millimetres.'
     case 'fit': return mm3(f.size) + (f.fitsEnvelope ? ' fits' : ' does not fit') +
-      ' within the 215 × 215 × 250 mm preparation envelope. This checks the part, not supports, clearance or adhesion.'
+      ' within the '+mm3(f.envelopeMm)+' preparation envelope. Check supports, clearance and adhesion separately.'
     case 'base': return 'About ' + f.bedFaceAreaMm2 + ' mm² of triangle faces lie on the plate in this pose. ' +
       'This is a mesh estimate, not an adhesion test.'
     case 'pose': {

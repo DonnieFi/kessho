@@ -19,8 +19,8 @@ slicer or rewrite operation here. Do not treat a clean result as printability.
 
 ### Import profiles
 
-Use `--slicer-a auto|elegoo|cura|prusa` and
-`--printer-a auto|cc2|ender3|neptune3|s5|s7`. The corresponding
+Use `--slicer-a auto|elegoo|cura|prusa|orca|bambu` and
+`--printer-a auto|cc2|ender3|neptune3|s5|s7|p1s`. The corresponding
 `--slicer-b` and `--printer-b` apply only to the second export.
 Auto is the default. A supplied slicer must match its header. An explicit
 printer can fill a missing identity, not override a contradictory one.
@@ -32,21 +32,56 @@ unqualified examples, not evidence of a supported printer.
 | Observed exporter | Verified input combinations (offline) |
 | --- | --- |
 | ElegooSlicer 1.5.3.5 | Centauri Carbon 2 Combo / CANVAS, stock 0.4 mm |
+| OrcaSlicer 2.5.4 | Elegoo Centauri Carbon 2 and Bambu Lab P1S, 0.4 mm |
+| BambuStudio 02.09.02.65 | Bambu Lab P1S, 0.4 mm |
 | Cura 5.0.0 | Creality Ender-3 (Marlin); Ultimaker S5 (Griffin) |
-| PrusaSlicer 2.9.2 | Ender-3 and Elegoo Neptune-3 (Marlin); S5/S7 preset with an explicit Ultimaker S7 target |
+| PrusaSlicer 2.9.2 | Ender-3 including ENDER3BLTOUCH and Elegoo Neptune-3 (Marlin), S5/S7 preset with an explicit Ultimaker S7 target |
 
 These are tested combinations, not blanket firmware compatibility. In the
 Cura Ender-3 example the start-comment is a hint, not hardware evidence.
 Accepted foreign profiles use `rules: exports/1` and include `import_slicer`
 and `import_printer` facts; line 0 on the latter means operator assumption.
 Rejected inputs also use the export envelope, marked invalid per side
-without inventing an accepted profile. Accepted CC2-only receipts retain
-`cc2/1`. All are `kessho/1` envelopes. Example:
+without inventing an accepted profile. Legacy ElegooSlicer CC2 receipts
+retain `cc2/1`. Orca uses `exports/1` with the same CC2 accounting model
+for that printer. All use `kessho/1` envelopes.
 
 ```sh
 build/kessho --json --slicer-a cura --printer-a ender3 \
   --slicer-b prusa --printer-b ender3 -- cura.gcode prusa.gcode
+build/kessho --json --slicer-a orca --printer-a p1s \
+  --slicer-b bambu --printer-b p1s -- orca.gcode bambu.gcode
+build/kessho --process-details --json -- a.gcode b.gcode
 ```
+
+Studio enables `--process-details` to retain selected process declarations
+inside delimited configuration blocks. The extra facts cite their source
+line. Differences compare exact field names and strings. A repeated or
+missing declaration has no unique value. Plain CLI and inspector runs
+retain the original compact fact set for replay.
+
+On the P1S, `normal_time` cites the total estimated time and `model_time`
+keeps the separate model estimate. A single declared Orca filament and
+one scalar grams value supply `total_g` when a separate total is absent.
+For BambuStudio, `total_g` cites the header weight. P1S reports retain
+signed relative E, layer heights and source roles even when the active
+AMS channel and retraction debt are unknown. A `role:<feature>` fact
+points to the first feature marker. These jobs withhold tool changes,
+fresh material, mass estimates, prices and their derived deltas.
+Firmware flags and AMS blocks stay unresolved. Unsupported arcs and
+startup routines leave gaps in geometry and motion estimates. The
+tested comparisons used single-material exports with arc fitting off.
+Some support moves still contained G2/G3. After explicit G17, a qualified
+absolute XY endpoint can anchor the next straight segment. The curve and
+its material contribution remain unknown.
+
+The exact `printer_model = ENDER3BLTOUCH` declaration qualifies only with
+PrusaSlicer 2.9.2 and Marlin. A bare G29 on that profile leaves position
+and probe behavior unresolved. Unknown variants and conflicting identities
+still fail. PrusaSlicer can omit a repeated feature at a layer boundary.
+Eligible advancing paths keep the prior feature and its original marker
+line. A layer change alone supplies no evidence for an ambiguous path.
+See the [regression cases](prusa_tests.blood).
 
 Single-tool profiles assume T0, not an observed tool change. G90/G91 also
 set E mode for those Marlin profiles. Cura layer zero is displayed as layer
@@ -65,12 +100,14 @@ both X sentinels are present, retain the header as evidence but withhold
 slicer time and its delta. Neither an elapsed marker nor a template
 variable is a substitute. A real 6666-second duration is not itself a flag.
 A single delimited PrusaSlicer 2.9.2 start-template comment can be up to
-8192 bytes. Commands retain the 4096-byte limit. Templates are never run.
+8192 bytes. In the pinned P1S formats the same bound applies to one
+`machine_start_gcode` and one `change_filament_gcode` comment in a delimited
+configuration block. Commands retain the 4096-byte limit. Templates are never run.
 Griffin machine priming is not explicit E. Missing T1 origin, unknown
 material or missing prices must not become zero. Compare declared times
 and resolved commands as written plans, not measured outcomes or a ranking.
 The `exports/1` envelope names the accounting model for each side.
-If the models differ (CC2, single-tool Marlin or Griffin), it preserves
+If the models differ (CC2, P1S, single-tool Marlin or Griffin), it preserves
 the individual jobs and comparable slicer declarations. It does not
 subtract derived material, tool, price or mass, or attempt to link
 transition events. A tower counterfactual applies to explicit WIPE_TOWER
@@ -93,8 +130,8 @@ accounting rules and limits: [receipt](../docs/receipt.md).
 Read-only local regular file, final path component must not be a symlink. Use
 a trusted input directory or a pipe; this CLI is not a filesystem sandbox
 for a hostile caller. The file's **contents** are untrusted. Reads are capped
-at 64 KiB each; 8 MiB per file, 4096 bytes per line except the single inert
-comment described above, 250,000 lines. Buffer
+at 64 KiB each; 8 MiB per file, 4096 bytes per line except the inert
+comments described above, 250,000 lines. Buffer
 one bounded stream for hashing, validity and the late profile footer. Reject
 binary/control data, oversized records and invalid UTF-8. No container,
 checksum dialect, packed command or expression evaluation. See

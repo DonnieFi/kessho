@@ -1,4 +1,4 @@
-import { $, box, button, dialog, el, glyph, iconButton, letter, mm, mono, row, section, span, text, tool } from './dom.js'
+import { $, box, button, dialog, duration, el, glyph, iconButton, letter, mm, mono, row, section, span, text, tool } from './dom.js'
 import { current, declarations, layer, layerLabel, transitions, valid } from './projection.js'
 import { selectionLabel } from './timeline.js'
 import { printers } from './imports.js'
@@ -11,8 +11,10 @@ export function rail(s) {
     if (!doc) return button('Add export ' + letter(i), () => s.open(i), { class: 'scenario add', disabled: i > s.docs.length },
       tag, span('', 'Add export ' + letter(i)), glyph('plus'))
     const j = doc.job
+    const single=valid(doc) && !doc.sample && (doc.positive || j.tools.length===1 && j.changes===0)
     const sub = valid(doc) ? (doc.sample ? 'Synthetic' : j.layers.length + ' layers') + ' · ' +
-      (j.changes_known ? j.changes + (j.changes === 1 ? ' change' : ' changes') : 'unknown') : 'Unsupported'
+      (single && j.declared_s!=null ? 'est. '+duration(j.declared_s) :
+        j.changes_known ? j.changes + (j.changes === 1 ? ' change' : ' changes') : 'unknown') : 'Unsupported'
     return button('Inspect ' + letter(i) + ' · ' + doc.name, () => s.activate(i),
       { class: 'scenario', 'aria-pressed': s.active === i, 'data-side': i },
       tag, box('stack', text(doc.name), span('', s.inputs[i]?.plan&&valid(doc)?j.layers.length+' layers · PLA':sub)), s.active === i ? glyph('check',15) : null)
@@ -32,6 +34,9 @@ export function rail(s) {
     d.paths.some(p => p.group === key || (key === 'part' && p.group === 'support')))
   const setup = (label, key, icon, compact = false) => {
     const imported = key === 'printer_model' && declarations(d, 'import_printer')[0]
+    const probe = imported?.value==='ender3' && declarations(d,'printer_model')
+      .some(f=>f.line===imported.line && f.value==='ENDER3BLTOUCH')
+    const printerName=probe?'Ender-3 BLTouch':printers[imported?.value]
     const entries = imported ? [imported] : declarations(d, key)
     const many = entries.length > 1
     const f = entries.length === 1 ? entries[0] : null
@@ -43,10 +48,10 @@ export function rail(s) {
         box('list declarations', entries.map(e => button(label + ' at L' + e.line,
           () => s.source(s.active, e.line), { 'data-line': e.line }, mono('L' + e.line), span('', e.value || 'Empty')))))
     }
-    const title = imported ? printers[imported.value] + (imported.line ? ' · L' + imported.line : ' · assumed') :
+    const title = imported ? printerName + (imported.line ? ' · L' + imported.line : ' · assumed') :
       many ? 'Review ' + label + ' declarations' : (f?.value || (f ? 'Empty declaration' : 'Not declared'))
     const display = key === 'slicer' && f?.value === 'Cura_SteamEngine 5.0.0' ? 'Cura 5.0.0' :
-      imported ? printers[imported.value] + (imported.line ? '' : ' · assumed') :
+      imported ? printerName + (imported.line ? '' : ' · assumed') :
       many ? entries.length + ' declarations' : !f?.value ? title :
       compact ? f.value + ' mm' : f.value.replace(/^Elegoo /, '').split(' on ')[0].split(' @')[0]
     const attrs = { class: (compact ? 'nozzle' : 'inset') + (many ? ' multiple' : ''), disabled: !entries.length }
@@ -64,8 +69,8 @@ export function rail(s) {
     setup('Nozzle', 'nozzle_diameter', 'nozzle', true))
   const material = section('Logical tools', j.tools.length ? j.tools.map(t =>
     button('Review ' + tool(t.id), s.ledger, { class: 'tool-row' }, glyph('spool'),
-      text(tool(t.id)), span('grow'), span('', t.debt_known ? mm(t.advance_nm, 2) : 'Unknown'))) : 'No active tool',
-    span('hint', j.advances_known ? 'Explicit advances, not spool usage.' : 'Supported terms only · incomplete.'))
+      text(tool(t.id)), span('grow'), span('', t.debt_known ? mm(t.advance_nm, 2) : 'Unknown'))) : d.positive?'Tool unresolved':'No active tool',
+    span('hint', d.positive?'Positive E paths · deposition unknown.':j.advances_known ? 'Explicit advances, not spool usage.' : 'Supported terms only · incomplete.'))
   return [...blocks, plate, setupBlock, material]
 }
 
@@ -121,6 +126,7 @@ function detail(s,d) {
   if (p.type === 'path') {
     title = e.feature
     sub = e.advance_nm > 0 ? 'Selected path' : 'Motion · no known advance'
+    if (d.positive) rows.push(row('Signed E command',mm(e.e_nm,5)))
     icon = 'wave'
     rows.push(row('Fresh E', mm(e.advance_nm, 5)), row('Recovered', mm(e.recovered_nm, 5)),
       row('Tool', tool(e.tool)))
@@ -182,12 +188,12 @@ export function inspector(s) {
   }
   const ledger = section(box('between', l ? 'Layer ' + l.id + ' · filament' : 'Unlayered · filament',
     iconButton('down', 'All layer terms', s.ledger)),
-    box('quantity', text(mm(l?.advance_nm ?? j.unlayered_nm, 2)),
+    box('quantity', text(d.positive?'Unknown':mm(l?.advance_nm ?? j.unlayered_nm, 2)),
       span('', j.advances_known ? 'Derived' : 'Partial')), distribution,
     bars.slice(0,3).map((b,i) => button('First term L' + b.first, () => s.at(s.active,b.first),
       { class: 'row bucket' }, span('dot color' + i), span('', b.feature), span('grow'), text(mm(b.advance_nm,2)))),
     bars.length > 3 ? button('All ' + bars.length + ' groups', s.ledger, { class: 'more' }) :
-      span('hint', 'Role colours, not spool identity.'))
+      span('hint', d.positive?'Tool and recovery state are unresolved. Positive E can include recovery.':'Role colours, not spool identity.'))
   const events = transitions(d)
   const evidence = section(box('between', 'Path source', iconButton('source', 'View source lines',
     () => s.source(s.active, current(d)?.line || 1))), codeBlock(s,s.active),
@@ -248,7 +254,9 @@ export function info(s) {
       (hint ? 'Start-comment hint' : 'Export declaration') + ' · L' + imported.line),
     row('Scope', j.state), box('hint', s.report.scope),
     el('ul', {}, s.report.assumptions.map(a => el('li', {}, a))),
-    box('hint', 'The grid is in mm. Rounded 0.42 × 0.20 mm strokes are viewer styling, not a width or height measurement. Solid shows all supported advances. Cutaway exposes the selected layer on one side. Amber = active, cream = selected, blue = optional other motion. No surface reconstruction or collision test.'),
+    box('hint',d.positive?'The viewer traces positive E commands with resolved endpoints in marked layers. The chart counts these segments per layer. Their lengths and counts do not establish fresh material or deposition.':
+      'Solid shows all supported advances. Cutaway exposes the selected layer on one side.'),
+    box('hint','The grid is in mm. Rounded 0.42 × 0.20 mm strokes are viewer styling, not a width or height measurement. Amber = active, cream = selected, blue = optional other motion. No surface reconstruction or collision test.'),
     j.branches.length ? button('Review conditions', () => dialog('Conditional scope',
       box('list', j.branches.map(b => button(b.label + ' at ' + b.line, () => {
         $('dialog').close(); s.select(s.active, 'branch', b)

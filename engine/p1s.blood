@@ -1,0 +1,107 @@
+namespace kessho
+
+// These jobs have no attributed advance buckets. Cite each source role
+// once so a viewer can filter signed E paths without inferring a tool.
+pub fn p1s_marker(note: str, line: u64, mut cursor: Cursor, mut job: Job) {
+    let shell = !cursor.config && note == "FEATURE: Floating vertical shell"
+    if shell {
+        cursor.feature = "Floating vertical shell"
+        cursor.feature_line = line
+    } else { marker(note,line,mut cursor,mut job) }
+    if cursor.feature_line != line || cursor.feature == "Unknown" { return }
+    let key = "role:${cursor.feature}"
+    if fact(job,key).is_empty() {
+        record(mut job,line,key,if shell { "part" } else { feature_group(cursor.feature) })
+    }
+}
+
+// P1S exports bracket optional AMS and firmware-flag actions. The file
+// cannot tell us which arm was taken. Use the unknown-condition join so
+// a heater, tool pick or movement cannot be treated as unconditional.
+pub fn p1s_condition(code: str, args: str, line: u64, mut s: State, mut job: Job) -> bool {
+    if code == "M622" || code == "M623" {
+        let end = code == "M623"
+        if (end && !args.is_empty()) || (!end && args != "J0" && args != "J1") {
+            invalid(mut job,line,"malformed-condition")
+        } else { condition("A=P1S_FLAG",end,line,mut s,mut job) }
+        return true
+    }
+    if code != "M620" && code != "M621" { return false }
+    if code == "M620" && args == "M" { return false }
+    if args != "S0A" && args != "S255" && args != "S255A" {
+        invalid(mut job,line,"malformed-condition")
+    } else { condition("A=P1S_AMS_${args}",code == "M621",line,mut s,mut job) }
+    true
+}
+
+// Exact non-motion rows observed inside the generated layer stream.
+// Unknown suffixes and additional opcodes must still taint the state.
+pub fn p1s_auxiliary(code: str, args: str) -> bool {
+    match code {
+        "M625" => args.is_empty(),
+        "M624" => args == "AQAAAAAAAAA=",
+        "M622.1" => args == "S1",
+        "M971" => args == "S11 C10 O0",
+        "M981" => args == "S1 P20000" || args == "S0 P20000",
+        "M991" => args == "S0 P-1" || (args.starts_with("S0 P") && index_value(args[4..],100000).is_some()),
+        "M1002" => args == "judge_flag timelapse_record_flag" || args == "judge_flag g29_before_print_flag",
+        "M1003" => args == "S0" || args == "S1",
+        "M1004" => args == "S5 P1",
+        _ => false,
+    }
+}
+
+// Startup can fill the issue budget before the first extrusion arc. Free
+// one slot only if the last warning duplicates an earlier diagnostic.
+pub fn p1s_arc_notice(mut job: Job) {
+    if job.issues.len() != ISSUES_MAX { return }
+    let last = ISSUES_MAX-1
+    for i in 0..last {
+        if job.issues[i].code == job.issues[last].code &&
+            job.issues[i].command == job.issues[last].command &&
+            job.issues[i].affects == job.issues[last].affects {
+            job.issues.truncate(last)
+            job.suppressed += 1
+            return
+        }
+    }
+}
+
+// Some support paths still contain G2/G3 with arc fitting disabled. Use
+// only a commanded absolute endpoint in the explicitly selected XY plane.
+// Never emit a chord, interpolate the arc, or charge its extrusion.
+pub fn p1s_arc_end(args: str, s: State) -> Option<Point> {
+    if !s.p1s || !s.p1s_xy || !s.mm || s.absolute != .Some(true) || s.absolute_e != .Some(false) ||
+        s.action != .Include || !s.frames.is_empty() || s.x.offset != 0 || s.y.offset != 0 { return .None }
+    let .Some(x0) = s.x.pos else { return .None }
+    let .Some(y0) = s.y.pos else { return .None }
+    let .Some(z) = s.z.pos else { return .None }
+    if x0 % 1000 != 0 || y0 % 1000 != 0 { return .None }
+    let pos: u64 = 0
+    let values: [i64; 5] = [0,0,0,0,0]
+    let keys = "XYIJE"
+    for n in 0..5 {
+        let arg = word(args,mut pos)
+        if arg.len() < 2 || arg.byte(0) != keys.byte(n) { return .None }
+        let .Some(value) = decimal(arg[1..]) else { return .None }
+        if n < 4 && value % 1000 != 0 { return .None }
+        values[n] = value
+    }
+    let x = values[0]
+    let y = values[1]
+    if pos != args.len() || values[4] <= 0 || values[4] > 10000*MM ||
+        (x0 == x && y0 == y) { return .None }
+    let i = values[2].to_f64()
+    let j = values[3].to_f64()
+    let dx = (x - x0).to_f64() - i
+    let dy = (y - y0).to_f64() - j
+    let start = std.f64.sqrt(i*i+j*j)
+    let end = std.f64.sqrt(dx*dx+dy*dy)
+    // The observed X, Y, I and J grid is 1 µm. Rounding start, finish and
+    // the offset can perturb the two radii by at most 2√2 µm combined.
+    // Also cap the mismatch at 1% on tight curves.
+    let delta = if start > end { start-end } else { end-start }
+    if start < 2829.0 || end < 2829.0 || delta > 2829.0 ||
+        delta*100.0 > start || delta*100.0 > end { return .None }
+    .Some(Point { x, y, z })
+}

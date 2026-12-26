@@ -1,12 +1,38 @@
-import { el, box, span, button, text, select, glyph, iconButton, notice, dialog } from './dom.js'
-import { answer, propose, mm3, same, round, preview, checkedPlan } from './plan.js'
+import { el, box, span, button, text, select, glyph, iconButton, notice, dialog, grams } from './dom.js'
+import { answer, propose, mm3, same, round, preview, checkedPlan, compactTime } from './plan.js'
 import { request } from './intent.js'
+
+// Present only the native B − A values. Never subtract two display strings
+// or use a matching filename as evidence of shared geometry.
+export function compareAnswer(pair) {
+  if (!pair?.a?.slice || !pair.b?.slice || !pair.sameSource || !pair.delta)
+    return 'No comparison matches the current pose and settings. Choose Slice & compare or select two saved slices in Recent slices.'
+  const {a,b,delta}=pair
+  const across=a.target?.printer!==b.target?.printer
+  const detail=({target,slice},i)=>(i?'B':'A')+' · '+(across?(target?.printerName??'Ender-3')+' · ':'')+
+    (target?.slicerName??'PrusaSlicer')+
+    ' · '+compactTime(slice.declaredSeconds)+' · '+(slice.declaredGrams==null?'mass unknown':grams(slice.declaredGrams))+' · '+slice.layerCount+' layers.'
+  const seconds=delta.declared_s, mass=delta.declared_micro_g
+  const time=seconds==null?'Time difference unknown':seconds===0?'Equal estimated time':
+    'B estimates '+compactTime(Math.abs(seconds))+(seconds>0?' longer':' less time')
+  const material=mass==null?'mass difference unknown':mass===0?'equal estimated mass':
+    'B estimates '+grams(Math.abs(mass)/1e6)+(mass>0?' more':' less')
+  const changed=[]
+  if (across) changed.push('printer')
+  if (!pair.samePose) changed.push('pose')
+  if (!pair.sameSettings) changed.push('requested settings')
+  const scope=changed.length?'Also changed · '+changed.join(', ')+'.':'Native profile defaults can differ.'
+  const partial=[a,b].some(x=>x.slice.status==='partial')?' Partial analysis.':''
+  return [detail(a,0),detail(b,1),time+'. '+material[0].toUpperCase()+material.slice(1)+'.',
+    'Slicer estimates only. '+scope+partial].join('\n')
+}
 
 export function mountChat(api, capabilities) {
   let messages=[], token=0, thinking=false, pending, controls
   const mode=select('Assistant mode',capabilities.model?'ai':'offline',
     [...(capabilities.model?[['ai','Qwen 3.5 · Local']]:[]),['offline','Offline tools']],()=>{
       invalidate()
+      messages=[]
       update()
     })
   const log=el('div',{class:'chatLog',role:'log','aria-label':'Kessho conversation','aria-live':'polite'})
@@ -68,7 +94,7 @@ export function mountChat(api, capabilities) {
     edit.placeholder=ready?'Ask about this model…':'Open an STL to begin'
     modeText.textContent=thinking?'First reply can take 30 s':mode.value==='ai'?'On this computer':'No model calls'
     const f=api.current()?.facts
-    const choices=!ready?[]:f.slice?['How many layers?','What’s the size?','Lay it flat']:
+    const choices=!ready?[]:api.current().comparison?['Compare both slices','What’s the size?','Lay it flat']:f.slice?['How many layers?','What’s the size?','Lay it flat']:
       ['Will it fit?', 'Lay it flat','Rotate X by 90°']
     options.replaceChildren(...choices.map(q=>button(q,()=>void submit(q),{disabled:send.disabled})))
   }
@@ -93,9 +119,11 @@ export function mountChat(api, capabilities) {
     if (undo) {
       const prev=api.previous()
       if (!prev) throw Error('There’s nothing to undo.')
-      const {size,inside,base}=preview(c.mesh,prev)
-      result={title:'Undo last change',plan:prev,changed:true,size:size.map(round),inside,base}
-    } else result=propose(c.mesh,c.facts.plan,action)
+      const target=api.previousTarget()
+      const {size,inside,base}=preview(c.mesh,prev,target)
+      const title=target&&target!==c.target?'Restore '+target.printerName+' · '+target.slicerName:'Undo last change'
+      result={title,plan:prev,changed:true,size:size.map(round),inside,base}
+    } else result=propose(c.mesh,c.facts.plan,action,c.target)
     if (!result.changed) {append('This model is already at that setting.',via);return 'unchanged'}
     if (!result.inside) {append(mm3(result.size)+' is outside the preparation envelope. Nothing changed.',via);return 'outside'}
     const current=c.revision
@@ -130,7 +158,7 @@ export function mountChat(api, capabilities) {
     return 'review'
   }
   function whatIf(c,action) {
-    const alt=propose(c.mesh,c.facts.plan,action)
+    const alt=propose(c.mesh,c.facts.plan,action,c.target)
     const values={...c.facts,plan:alt.plan,size:alt.size,bedFaceAreaMm2:alt.base,
       fitsEnvelope:alt.inside,slice:api.matching(alt.plan)?.facts ?? null}
     return 'What if: '+alt.title+'? '+mm3(values.size)+' · '+
@@ -153,7 +181,7 @@ export function mountChat(api, capabilities) {
     if (result.model && mode.value==='ai') {
       thinking=true;update()
       pending=append('Thinking on this computer…','Qwen 3.5 · Local','assistant',false)
-      try { result=await window.localAdvice({query,facts:c.facts,thread}) }
+      try { result=await window.localAdvice({query,facts:c.facts,thread,target:c.target?.id}) }
       catch { result={unavailable:true} }
       if (serial!==token || c.revision!==api.current()?.revision) return
       pending.remove();pending=null;thinking=false;update()
@@ -163,6 +191,7 @@ export function mountChat(api, capabilities) {
       if (result.hypothetical) append(whatIf(c,result.hypothetical),'Kessho · What if')
       else if (result.choose) append('Which orientation? Try “Lay it flat” or name an axis and angle, such as “Rotate X by 90°”.')
       else if (result.action || result.undo) show(result.action,via,result.undo)
+      else if (result.topic==='compare') append(compareAnswer(c.comparison),'Kessho · Comparison','assistant',false)
       else if (result.topic) append(answer(c.facts,result.topic),via+(result.topic==='slice'?' · Slice':' · Model'))
       else if (result.text) append(result.text,via==='Kessho'?via:via+' · AI guidance · no edits')
       else append((result.unavailable?'Local AI didn’t return a usable answer. ':'')+answer(c.facts,'help'),'Offline tools')
@@ -171,8 +200,12 @@ export function mountChat(api, capabilities) {
   }
   function external(packet) {
     const c=api.current()
-    if (!node.isConnected||api.busy()||!c||packet?.schema!=='kessho.proposal/1'||
-      Object.keys(packet).length!==4||packet.sourceSha256!==c.sourceSha256||!same(checkedPlan(packet.from),c.facts.plan))
+    const target=c?.target?.id ?? 'prusa-ender3'
+    const matches=packet?.schema==='kessho.proposal/2'
+      ? Object.keys(packet).length===5 && packet.target===target
+      : packet?.schema==='kessho.proposal/1' && Object.keys(packet).length===4 && target==='prusa-ender3'
+    if (!node.isConnected||api.busy()||!c||!matches||
+        packet.sourceSha256!==c.sourceSha256||!same(checkedPlan(packet.from),c.facts.plan))
       throw Error('Proposal does not match the current STL and settings.')
     invalidate()
     try { return {status:show(packet.action,'Agent'),revision:c.revision} }
@@ -185,10 +218,10 @@ export function mountChat(api, capabilities) {
     const context=el('details',{},el('summary',{},'Share context with your agent'),
       box('hint','This summary includes the STL fingerprint, current plan, dimensions and any slice estimates. No filename, mesh or G-code. Select and copy it yourself.'),
       data,button('Select summary',()=>{data.focus();data.select()},{class:'quiet'}))
-    const hint=box('hint','Paste a kessho.proposal/1 packet from preview_change for this STL. You’ll review the change before it can alter the model.')
+    const hint=box('hint','Paste the proposal from preview_change for this STL, printer and slicer. You’ll review the change before it can alter the model.')
     const popup=dialog('Review agent proposal',context,hint,field,button('Preview proposal',()=>{
       try {external(JSON.parse(field.value));popup.close()}
-      catch {hint.textContent='Invalid or stale proposal. Check the STL, starting pose and settings.'}
+      catch {hint.textContent='Invalid or stale proposal. Check the STL, printer, slicer and starting settings.'}
     },{class:'primary'}))
     field.focus()
   }
