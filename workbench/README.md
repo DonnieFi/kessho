@@ -95,7 +95,10 @@ are pinned local rendering and automation dependencies only.
 
 The bridge sends one or two immutable byte sequences to the native process
 through stdin, verifies returned SHA-256 identities, rule/schema and cardinality,
-and retains only the latest unmodified JSON for export. The browser cannot
+and retains only the latest unmodified JSON for export. Large responses
+are compressed on the way to the viewer. A layer change selects paths by
+marker occurrence, so repeated layer numbers remain distinct. Replay clips
+the drawing by source line even when the current motion has no known layer. The browser cannot
 provide executable or output paths. Limits: 8 MiB per file, 30 s analyzer
 timeout, 96 MiB output ceiling. A nonzero native status can carry usable
 evidence; invalid sides must not become zero or be drawn as valid plans.
@@ -103,7 +106,8 @@ evidence; invalid sides must not become zero or be drawn as valid plans.
 ## Run
 
 Use a desktop Linux account with a functional Chrome sandbox, WebGL2 and
-Google Chrome stable (tested on Chrome 159). Install DejaVu Sans Mono and Noto
+Google Chrome stable or [a local Chromium executable](../docs/setup.md#linux-prerequisites)
+(tested on version 159). Install DejaVu Sans Mono and Noto
 Sans CJK JP for the reference typography. The setup command obtains the
 locked Node dependencies and verifies [Inter](../tools/install-workbench);
 never run an untrusted browser with its sandbox disabled.

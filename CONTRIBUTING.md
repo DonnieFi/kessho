@@ -6,7 +6,7 @@ Start with [setup](docs/setup.md), the [architecture](docs/architecture.md) and 
 
 1. Keep G-code parsing, material accounting, comparison and uncertainty in the native Blood engine. The UI projects the same events. Never use a second parser to manufacture missing evidence.
 2. Add a failing regression case first. Preserve the boundary between slicer declarations, explicit instructions, requests, estimates and actual measurements. Keep file identities and line numbers attached.
-3. Stage only intended sources. Run `git diff --cached --check`, `tools/audit-artifacts` and `tools/check`. The last command includes Blood check, tests, seeded properties, lint, builds, finite traces, CLI checks and **@anomaly/tear**. Use the pinned versions in [setup](docs/setup.md).
+3. Stage only intended sources. Run `git diff --cached --check`, `tools/audit-artifacts` and `tools/check` on the final revision of every PR. The last command includes Blood check, tests, seeded properties, lint, builds, finite traces, CLI checks and **@anomaly/tear**. Use the pinned versions in [setup](docs/setup.md). Report the result and any replayable failures.
 4. For viewer or adapter changes run `tools/check-workbench`, and the [real preset tests](docs/setup.md#reproduce-the-vortex-demo) where supported. Do not replace a real-input check with a synthetic result. State skipped checks explicitly.
 5. Inspect the staged diff for unnecessary code, personal data and licensing issues. Read [artifact boundaries](docs/artifacts.md) and [security guidance](SECURITY.md) before attaching any file.
 

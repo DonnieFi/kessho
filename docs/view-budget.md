@@ -1,43 +1,115 @@
-# Interactive budget · local Linux proof
+# Performance checks on Linux
 
-Not a GPU guarantee or a real-job acceptance test. Before measuring, set
-these local goals: launch ≤6 s, first responsive job ≤3 s small / ≤15 s large,
-median interactive frame ≤67 ms, p95 ≤150 ms, restore every path within
-2 s, pick ≤1 / 2 s, exact source access ≤2 s and sampled aggregate peak
-resident memory ≤2.5 GiB. Wrong source or receipt identity always fails.
-
-After [setup](../workbench), run from the repository root:
+After [building the analyzer and installing the workbench](setup.md), run
+the synthetic gate on an idle machine. It uses no printer or external jobs.
 
 ```sh
-python3 -B tests/view_budget.py > "$NEW_PRIVATE_RESULTS"
+tools/check-performance
 ```
 
-Redirect to a fresh private path outside Git. Each case opens a fresh
-sandboxed Chrome at 1600×1000. Synthetic (never print): two logical tools
-alternating every layer, four or 384 square perimeters of 256 segments.
+A successful run prints six summaries and discards temporary samples.
+The command exits nonzero on a threshold breach, missing measurement,
+wrong source selection or failed benchmark. Keep any retained samples
+private. These tests describe one machine and two synthetic scenes. The
+[real-export checks](verification.md) cover different evidence.
+
+## Budgets
+
+| Metric | Small | Large |
+| --- | ---: | ---: |
+| Native moves | 1,024 | 99,000 |
+| Minimum median input throughput | 2 MiB/s | 6 MiB/s |
+| Maximum native peak RSS | 64 MiB | 128 MiB |
+| Viewer moves | 1,024 | 98,304 |
+| Maximum browser launch | 6 s | 6 s |
+| First view, including analysis and transfer | 3 s | 15 s |
+| WebGL median / p95 frame time | 67 / 150 ms | 67 / 150 ms |
+| WebGL full restoration | 2 s | 2 s |
+| Pick | 1 s | 2 s |
+| Source jump | 2 s | 2 s |
+| Sampled aggregate viewer RSS | 2.5 GiB | 2.5 GiB |
+
+The native limits leave headroom against the [historical CLI
+measurements](verification.md#native-end-to-end-baseline), including launch
+overhead for the short input. The existing [native harness](../tests/benchmark.py)
+warms up each file, then times five processes through full JSON output.
+It checks replay bytes, source hashes, counts, distance and advances.
+The [gate](../tests/performance.py) recomputes throughput, peak RSS and
+frame statistics from raw observations. Limits are inclusive.
+
+## Comparing revisions
+
+For a local comparison, measure a known-good build in a new directory.
+Review its results before using them as a reference. Then rebuild the
+candidate and run the second command under the same conditions.
+
+```sh
+tools/check-performance --output .local/perf-reference
+tools/check-performance --output .local/perf-candidate --baseline .local/perf-reference
+```
+
+Each directory holds `native-bench.json` and `view-bench.jsonl`. An existing
+directory is never overwritten. To check saved reports without launching a
+browser, use `tools/check-performance --verify .local/perf-candidate`.
+This checks the recorded observations. It cannot repeat live byte or pixel checks.
+The optional `--baseline` also works with `--verify`. Both runs must pass
+absolute limits and match CPU description, system memory, Node and browser
+versions, WebGL renderer, restoration method and native receipt hashes and sizes. Re-establish
+a reference after an intentional output change or environment upgrade.
+
+Relative checks fail when a cost increases by **more than 35%** and exceeds
+the following noise allowance. Native median elapsed time gets 1 ms and
+native peak RSS gets 12 MiB. Viewer launch, opening and restoration get
+250 ms each, pick and source jump 100 ms each, median and p95 frames
+10 ms and 20 ms respectively, and sampled aggregate RSS 128 MiB.
+These allowances handle ordinary run variation. Investigate a breach on
+the same idle machine and keep the original evidence.
+
+## What the viewer measures
+
+[The harness](../tests/view_budget.py) uses four fresh sandboxed browser
+windows at 1600×1000. Two logical tools alternate across four or 384
+square perimeters of 256 segments. The fixtures are synthetic and must
+never be printed.
 
 | Moves | Synthetic SHA-256 |
 | --- | --- |
 | 1,024 | `a1d849be525332b44e760b7fae9cd5774e4d3c1a28fe83054d458fdd52838e62` |
 | 98,304 | `b598dc8dae0c37b8685e42aa89d162d132eb3e4541d35f194f689925f052b6f0` |
 
-Record input to first displayed frame including native analysis and transfer.
-Time 24 alternating orbit keys with animation frames plus WebGL pixel
-readback; p95 is sample 23 in ascending order. Pick at the selected
-segment, require its original source ID and exact text, then wait for all
-instances and read back again. Repeat both inputs with WebGL disabled:
-use the keyboard-capable path list, verify source and the final line via
-direct jump. The verification harness never calculates material or emits
-a replacement receipt. Raw observations stay private. Linux /proc is
-sampled approximately every 80 ms from a separate process; sum RSS of
-the Node tree, including native analyzer and browser descendants. Shared
-pages can be counted twice, brief peaks can be missed, VRAM is excluded.
+The [browser benchmark](../workbench/benchmark.mjs) times 24 alternating
+orbit keys with animation frames and WebGL pixel readback. The p95 is
+sample 23 in ascending order. The small scene draws 1,024 strands and
+picks L270. The large preview draws 1,200 original strands and picks
+L49670. Restoration must finish motion, draw every instance and complete
+a readback. With WebGL disabled, the path list must select L10 in each
+scene. Every case checks the selected source text, jumps to the final
+line and verifies the complete input digest. The harness samples Linux
+`/proc` approximately every 80 ms and sums RSS across the Node process
+tree including the analyzer and browser. Shared pages can count twice,
+short peaks can be missed and VRAM is excluded.
 
-## Results
+## Running the regression controls
+
+`python3 -B tests/test_performance.py` exercises both valid and deliberately
+broken reports offline. The gate runs these controls automatically. The workbench suite also counts full-list visits
+during a [64-layer seek test](../workbench/test/seek-budget.test.mjs),
+so a whole-job scan on every layer fails even on fast machines.
+
+The [CI template](ci/blood.yml) runs the report tests on each enabled
+build. Select the performance option on a manual dispatch or set
+`KESSHO_PERFORMANCE=enabled` to run the full gate on a suitable runner.
+Hosted PR builds still require `KESSHO_HOSTED_CI=enabled`.
+
+## Earlier results before Studio
+
+The following observations predate the current viewer. The original
+restoration timer checked path count and detail. The new timer also waits
+for motion to end, including on software renderers at reduced resolution.
 
 AMD Ryzen 5 3600, 16 GiB class host, Node 26.15.1, Chrome 159.0.8154.112
-headless **ANGLE SwiftShader**, not a hardware GPU benchmark. Milliseconds
-unless specified. First fixed-scene run after optimization:
+headless **ANGLE SwiftShader**. The first run after optimization used
+software rendering. Times below are milliseconds.
 
 | Moves | Mode | Open job | Median / p95 | Restore | Pick | Source | Peak MiB |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -46,17 +118,15 @@ unless specified. First fixed-scene run after optimization:
 | 1,024 | text | 79 | — | — | 35 | 31 | 1,168 |
 | 98,304 | text | 2,622 | — | — | 45 | 30 | 1,910 |
 
-This does **not** say more data is faster. For >12,000 visible paths,
-load or interact with a marked lower-resolution preview of about 1,200
-original segments plus the selected path, not connected simplification
-chords. Restore full resolution and all instances after 220 ms idle.
-Large views use a closed, indexed 14-vertex rounded-prism approximation;
-disable multisampling above 50,000 paths per job. The small scene stays at
-full resolution even while dragging. The large synthetic pick on L49670
+The two scenes used different rendering strategies. The earlier viewer
+showed about 1,200 original segments during interaction above 12,000 paths,
+including the selected path. It restored all instances after 220 ms idle.
+The small scene drew all paths even while dragging. The large synthetic pick on L49670
 resolved to the exact original line from the sampled view. Source-only
 access requires no GPU and never samples.
 
-Initial large-scene misses: 74.5 ms median / 2,316 ms restore. Earlier
+The large scene initially took 74.5 ms per frame at the median and
+2,316 ms to restore. Earlier
 vertex rejection and a coarser interim view improved those to 36.6 /
 2,194 ms. Removing redundant poles/seams and reducing antialiasing on
 large views brought restoration within budget. Absolute timings vary with
@@ -64,8 +134,8 @@ load. These tests do not bound simultaneous pairs of maximum-size inputs,
 very long untrusted lines, device drivers, integrated GPU memory or all
 possible occlusion patterns.
 
-A separate repeat met the same thresholds: the large WebGL scene opened
-in 2,606 ms, median 21.6 ms, p95 25 ms, restoration 1,348 ms. The same
+On a separate run, the large WebGL scene opened in 2,606 ms. The median
+was 21.6 ms, p95 was 25 ms and full restoration took 1,348 ms. The same
 sampled L49670 and the same fallback L10 were selected. Across all eight
 post-optimization measurements, the maximum sampled tree stayed below
 2 GiB. Launch time was <400 ms in each of these sessions.

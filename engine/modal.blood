@@ -105,7 +105,14 @@ priv fn reset(p: AxisWords, all: bool, mut s: State, mut job: Job) {
     let origin = if all { zero } else { p.e }
     if origin.is_some() {
         if s.slot is .Some(i) { job.tools[i].origin_nm = origin }
-        else { s.initial_e = origin }
+        else if !s.tool_gap { s.initial_e = origin }
+        else {
+            // The reset could have affected any channel. Keep an origin
+            // only if it agrees either way. G92 itself never pays E debt.
+            for tool in mut job.tools {
+                if tool.origin_nm != origin { tool.origin_nm = .None }
+            }
+        }
     }
 }
 
@@ -139,7 +146,7 @@ priv fn extrusion(n: i64, s: State, mut job: Job) -> Option<i64> {
     .None
 }
 
-priv fn linear(p: AxisWords, line: u64, mut s: State, mut job: Job) {
+pub fn linear(p: AxisWords, line: u64, mut s: State, mut job: Job) {
     if p.f.is_some() { s.feed = p.f }
     let xyz = p.x.is_some() || p.y.is_some() || p.z.is_some()
     if !xyz && p.e.is_none() { return }
@@ -194,7 +201,8 @@ priv fn linear(p: AxisWords, line: u64, mut s: State, mut job: Job) {
     // Cura doesn't guarantee a Z comment. Cite the first depositing motion
     // and its resolved endpoint, not a hop, purge or unrelated travel row.
     if s.cura && event.layer > 0 && event.xyz && (event.advance_nm ?? 0) > 0 &&
-        !job.layers.is_empty() && event.to_nm.is_some() {
+        !job.layers.is_empty() && event.from_nm.is_some() && event.to_nm.is_some() &&
+        event.from_nm != event.to_nm {
         let n = job.layers.len() - 1
         if job.layers[n].z_nm.is_none() {
             job.layers[n].z_nm = s.z.pos

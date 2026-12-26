@@ -7,7 +7,11 @@ if (major < 24 || (major === 24 && minor < 4)) {
   console.error("Kessho requires Node 24.4 or newer")
   process.exit(1)
 }'
-google-chrome --version
+if [[ -n ${KESSHO_CHROMIUM_EXECUTABLE:-} && $KESSHO_CHROMIUM_EXECUTABLE != /* ]]; then
+  echo 'KESSHO_CHROMIUM_EXECUTABLE must be an absolute path.' >&2
+  exit 1
+fi
+"${KESSHO_CHROMIUM_EXECUTABLE:-google-chrome}" --version
 npm ci --prefix workbench --ignore-scripts --no-audit --no-fund
 mkdir -p .local/render
 cd .local/render

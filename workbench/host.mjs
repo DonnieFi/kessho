@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { chromium } from 'playwright'
@@ -71,6 +71,9 @@ export async function openWindow({
   examples = [], initial = null, studio = null,
   viewport = headless ? { width: 1600, height: 1000 } : null
 } = {}) {
+  const executablePath = process.env.KESSHO_CHROMIUM_EXECUTABLE
+  if (executablePath && !isAbsolute(executablePath))
+    throw Error('KESSHO_CHROMIUM_EXECUTABLE must be an absolute path.')
   const viewer = session(directory)
   const extension=studio && (await import('./studio.mjs')).desktop(studio,directory)
   // The launcher may supply reviewed buffers, never a browser-controlled path.
@@ -102,7 +105,8 @@ export async function openWindow({
     resources(extension), readFile(new URL('../engine/testdata/worked.txt', import.meta.url))
   ])
   const browser = await chromium.launch({
-    channel: 'chrome', headless, chromiumSandbox: true,
+    ...(executablePath ? { executablePath } : { channel: 'chrome' }),
+    headless, chromiumSandbox: true,
     args: [...(webgl ? [] : ['--disable-webgl']), '--disable-background-networking', '--disable-sync', '--no-first-run',
       '--window-size=1600,1000', '--disable-extensions']
   })

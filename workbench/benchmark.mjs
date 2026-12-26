@@ -61,6 +61,8 @@ async function run(layers, webgl) {
           samples.push(performance.now()-start)
         }
         c.addEventListener('pointerdown', () => { c.dataset.atPick = c.dataset.detail }, { once:true })
+        c.addEventListener('pointerup', () => { c.dataset.atRelease = c.dataset.detail },
+          { once:true, capture:true })
         return { draw_count:+c.dataset.drawn, frames_ms:samples }
       })
       Object.assign(metrics,timing)
@@ -75,14 +77,18 @@ async function run(layers, webgl) {
       metrics.pick_ms = now()-pick
       metrics.pick_mode = await canvas.getAttribute('data-at-pick')
       assert.equal(metrics.pick_mode, layers > 4 ? 'sampled' : 'full')
+      assert.equal(await canvas.getAttribute('data-at-release'), metrics.pick_mode,
+        'the pick must use the detail level visible when the pointer went down')
       metrics.line = Number(await canvas.getAttribute('data-picked'))
       const settle = now()
-      await page.locator('canvas[data-detail=full]').waitFor()
+      // Software motion can draw all paths at reduced resolution until idle.
+      await page.locator('canvas[data-detail=full][data-motion=false]').waitFor()
       await canvas.evaluate(c => {
         const gl = c.getContext('webgl2')
         gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4))
       })
       metrics.restore_ms = now()-settle
+      metrics.restore_basis = 'idle-all-paths'
       assert.equal(Number(await canvas.getAttribute('data-drawn')), metrics.moves)
     } else {
       metrics.first_view_ms = now()-start
@@ -92,6 +98,8 @@ async function run(layers, webgl) {
       await first.click()
       metrics.pick_ms = now()-pick
     }
+    // A self-consistent but wrong source pick must fail as well.
+    assert.equal(metrics.line, webgl ? (layers === 4 ? 270 : 49670) : 10)
     assert.equal(await page.locator('.codebox .chosen').getAttribute('data-line'),String(metrics.line))
     assert.equal(await page.locator('.codebox .chosen code:last-child').textContent(),data.lines[metrics.line-1])
     const jump = now()

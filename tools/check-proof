@@ -19,7 +19,8 @@ a="$pair/A/out/plate_1.gcode"
 b="$pair/B/out/plate_1.gcode"
 lock="$oracle/replay.lock.json"
 annotations=("$lock" "$oracle/A.expected.json" "$oracle/B.expected.json")
-sha256sum "$a" "$b" "$pair/manifest.json" "${annotations[@]}" > "$out/inputs.sha256"
+sha256sum "$a" "$b" "$pair/A/effective.json" "$pair/B/effective.json" \
+  "$pair/manifest.json" "${annotations[@]}" > "$out/inputs.sha256"
 
 # The two reviewed files are partial. Refuse a different exit status.
 priced() {
@@ -47,7 +48,7 @@ node workbench/verify-pair.mjs "$pair" "$oracle" "$out/ui"
 cmp "$out/receipt.json" "$out"/ui/kessho-*.json
 python3 -B tests/reconcile.py "$oracle" "$out"/ui/kessho-*.json
 python3 -B tests/view_budget.py > "$out/view-bench.jsonl"
-test "$(wc -l < "$out/view-bench.jsonl")" = 4
+tools/check-performance --verify "$out"
 sha256sum --quiet -c "$out/inputs.sha256"
 (
   cd "$out"

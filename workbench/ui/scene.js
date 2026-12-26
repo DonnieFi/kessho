@@ -4,6 +4,17 @@ import { home, inScope, matches } from './projection.js'
 import { throughLine } from './motion.js'
 import { layerStack } from './stack.js'
 
+// A move with no layer attribution can occur anywhere in the file.
+// Use the source cursor for clipping and the marker index for highlighting.
+function lastVisibleLine(d) {
+  if (d.run?.tip) return d.run.tip.line
+  if (d.until != null) return d.until
+  if (d.mode === 'solid' || !d.job.layers.length) return d.job.lines
+  if (d.index < 0 && d.focus?.m.line > d.job.layers[0].line) return d.focus.m.line
+  const next = d.job.layers[d.index + 1]
+  return next ? next.line - 1 : d.job.lines
+}
+
 // Flattened capsules are a display convention, never a bead width estimate.
 // IDs are one-based source lines (at most 250000), exactly representable in
 // float32. The picking pass repeats the same clipping, filtering and depth test.
@@ -21,8 +32,8 @@ varying vec4 hit;
 void main(){
   // Reject whole segments beyond a time/height plane before rasterizing.
   // Retain straddling strands for exact per-fragment sectioning.
-  bool ahead = info.x > marker+.5 && mode > .5;
-  if (info.y > lastLine || (ahead && (mode < 1.5 || max(startPoint.x,endPoint.x)+.25 < cut))) {
+  bool ahead = info.y > lastLine;
+  if (ahead && (mode < 1.5 || max(startPoint.x,endPoint.x)+.25 < cut)) {
     gl_Position = vec4(2.,2.,2.,1.);
     return;
   }
@@ -76,7 +87,8 @@ void main(){
   bool sliced = mode > 1.5 && P.x < cut;
   bool layerView = (mode > .5 && mode < 1.5) || sliced;
 #ifdef SECTION
-  if (sliced && hit.x > marker+.5-backdrop) discard;
+  // The retained backdrop ends immediately before the live layer.
+  if (sliced && line > (backdrop > .5 ? backdrop - 1. : lastLine)) discard;
 #endif
   if (picking > .5) {
     gl_FragColor = vec4(mod(line,256.), mod(floor(line/256.),256.), floor(line/65536.),255.) / 255.;
@@ -135,10 +147,11 @@ void main(){
 
 function bounds(d) {
   const b = new T.Box3()
+  const point = new T.Vector3()
   for (const p of d.paths) {
     if (!inScope(d, p) || (!p.fresh && !d.nonDeposit)) continue
-    b.expandByPoint(new T.Vector3(...p.a))
-    b.expandByPoint(new T.Vector3(...p.b))
+    b.expandByPoint(point.fromArray(p.a))
+    b.expandByPoint(point.fromArray(p.b))
   }
   if (b.isEmpty()) b.set(new T.Vector3(-1,-1,-1), new T.Vector3(1,1,1))
   return b.expandByScalar(0.23)
@@ -178,7 +191,10 @@ function instances(paths, origin, preview = false) {
   paths.forEach((p, i) => {
     tmp.fromArray(p.a).sub(origin).toArray(starts, 3 * i)
     tmp.fromArray(p.b).sub(origin).toArray(ends, 3 * i)
-    ids.set([p.index, p.m.line, p.m.tool ?? -1, Number(p.fresh)], 4 * i)
+    ids[4*i] = p.index
+    ids[4*i+1] = p.m.line
+    ids[4*i+2] = p.m.tool ?? -1
+    ids[4*i+3] = Number(p.fresh)
   })
   g.setAttribute('startPoint', new T.InstancedBufferAttribute(starts, 3))
   g.setAttribute('endPoint', new T.InstancedBufferAttribute(ends, 3))
@@ -254,18 +270,19 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
   const stack = layerStack(renderer, scene, camera, floor, paths)
   const center = new T.Vector3(), half = uniforms.halfBox.value
   const eye = uniforms.eye.value, r = uniforms.rightAxis.value, u = uniforms.upAxis.value
-  let key, raf, drag, settle, detailed, quick, sample, filtered, selected, previewLayer, overview, destroyed = false
-  let tipSlot = -1, tipLine
+  let key, raf, drag, settle, detailed, quick, sample, filtered, previewLayer, overview, destroyed = false
+  let dynamicSlot = -1, dynamicLine
   let drawnWidth = 0, drawnHeight = 0
+  let previewPending = false
   const request = (motion = false) => {
     if (destroyed) return
-    if (motion === true && (software || filtered?.length > 12000)) defer()
+    if (motion === true && (software || filtered?.length > 12000)) previewPending = true
     if (!raf) raf = requestAnimationFrame(draw)
   }
   function defer() {
     clearTimeout(settle)
     settle = setTimeout(() => {
-      if (inMotion()) return defer()
+      if (drag || inMotion()) return defer()
       settle = null
       request()
     }, 220)
@@ -274,35 +291,38 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
   // Never weld decimated vertices. Each surviving instance is a complete
   // original motion, including the current selection and exact line ID.
   function geometry(fullMotion) {
-    if (settle && fullMotion)
+    // Large jobs already use the compact mesh at rest. Reuse its buffers
+    // during full-detail playback instead of uploading a second copy.
+    if (settle && fullMotion && filtered.length <= 12000)
       return quick ??= instances(filtered, center, true)
+    if (fullMotion) return detailed ??= instances(filtered, center)
     if (settle) {
       const active = d.run?.track.paths
-      if (!sample || selected !== d.focus || previewLayer !== active) {
-        selected = d.focus
+      if (!sample || previewLayer !== active) {
         previewLayer = active
         sample?.dispose()
         const stride = Math.ceil(filtered.length / 1200)
-        overview ??= filtered.filter((p,i) => i % stride === 0)
+        overview ??= new Set(filtered.filter((p,i) => i % stride === 0))
         // Retain real strands in the active layer during continuous playback.
         // Bound unusually dense layers separately from the background budget.
         const step = Math.max(1, Math.ceil((active?.length || 0) / 2400))
         const visible = new Set(overview)
-        if (selected && matches(d, selected)) visible.add(selected)
         if (active) for (let i=0; i<active.length; i+=step) visible.add(active[i])
         const list = [...visible]
-        tipSlot = step > 1 ? list.length : -1
-        tipLine = null
-        if (tipSlot >= 0) list.push(active[0])
+        // During a scrub only the selected strand changes. Keep its slot
+        // separate from the fixed overview, just like a dense playback tip.
+        dynamicSlot = !active || step > 1 ? list.length : -1
+        dynamicLine = null
+        if (dynamicSlot >= 0) list.push(filtered[0])
         sample = instances(list, center, true)
       }
-      if (tipSlot >= 0) {
+      if (dynamicSlot >= 0) {
         const line = d.run?.tip?.line
-        sample.instanceCount = tipSlot
-        const p = line && active[throughLine(active,line)-1]
-        if (p && p.m.line === line) {
-          if (line !== tipLine) updateStrand(sample, tipSlot, p, center)
-          tipLine = line
+        sample.instanceCount = dynamicSlot
+        const p = active ? line && active[throughLine(active,line)-1] : d.focus
+        if (p && (active ? p.m.line === line : !overview.has(p) && matches(d, p))) {
+          if (p.m.line !== dynamicLine) updateStrand(sample, dynamicSlot, p, center)
+          dynamicLine = p.m.line
           sample.instanceCount++
         }
       }
@@ -313,6 +333,12 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
 
   function draw() {
     raf = 0
+    // A busy compositor can delay this frame beyond the idle interval.
+    // Start settling here so every queued scrub gets its preview first.
+    if (previewPending) {
+      previewPending = false
+      defer()
+    }
     const w = canvas.clientWidth, h = canvas.clientHeight
     drawnWidth = w
     drawnHeight = h
@@ -356,9 +382,10 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
     canvas.dataset.detail = sampled ? 'sampled' : 'full'
     canvas.dataset.motion = !!settle
     const tip = d.run?.tip
-    const last = tip?.line ?? d.until ?? 250001
-    const end = d.mode === 'paths' ? d.job.layers[d.index+1]?.line : null
-    const available = throughLine(filtered, Math.min(last, end ? end-1 : 250001))
+    const last = lastVisibleLine(d)
+    const section = d.mode === 'cut'
+    // Preserve the full far side in section mode, including when picking.
+    const available = section ? filtered.length : throughLine(filtered, last)
     if (!sampled) paths.geometry.instanceCount = available
     canvas.dataset.drawn = paths.geometry.instanceCount
     const { yaw, pitch, zoom, x } = d.camera
@@ -395,14 +422,13 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
     if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) ||
         canvas.height !== Math.floor(h * renderer.getPixelRatio())) renderer.setSize(w, h, false)
     const start = d.job.layers[d.index]?.line
-    const section = d.mode === 'cut'
     if (software && settle && !sampled && (d.mode === 'paths' || section) && start && last >= start &&
         (!d.focus || d.focus.index === d.index) && filtered.length >= 600 && canvas.width*canvas.height < 4000000) {
       const first = throughLine(filtered, start-1)
       const nextLine = d.job.layers[d.index+1]?.line
       const limit = nextLine ? throughLine(filtered, nextLine-1) : filtered.length
       const view = [key, d.mode, d.clip, w, h, yaw, pitch, zoom, x, y,ratio].join('/')
-      stack.draw(view, first, limit, () => instances(filtered.slice(first,limit), center, true), section)
+      stack.draw(view, first, limit, () => instances(filtered.slice(first,limit), center, true), section ? start : 0)
     } else {
       stack.clear()
       renderer.render(scene, camera)
@@ -431,7 +457,7 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
       const mid = new T.Vector3(...p.a).lerp(new T.Vector3(...p.b), .5).sub(center)
       if (d.unpose) mid.set(mid.x, mid.z, -mid.y)
       const cut = mid.x < uniforms.cut.value && d.mode === 'cut'
-      if ((cut || d.mode === 'paths') && p.index > d.index) return
+      if ((cut || d.mode === 'paths') && p.m.line > last) return
       if (d.mode !== 'paths' && !cut && p.index < d.job.layers.length - 1) return
       const point = mid.project(camera)
       const left = (point.x + 1) * w / 2, top = (1 - point.y) * h / 2
@@ -499,20 +525,26 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
   canvas.onpointerdown = e => {
     if (drag) return
     canvas.setPointerCapture(e.pointerId)
-    drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.shiftKey || e.button !== 0 || d.pan }
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false,
+      pan: e.shiftKey || e.button !== 0 || d.pan }
+    // The idle timer may already have queued a full redraw. Keep the
+    // pressed geometry visible until the matching pointer releases it.
+    if (paths.geometry === sample) defer()
   }
   canvas.onpointermove = e => {
-    if (!drag || !canvas.hasPointerCapture(e.pointerId)) return
+    if (!drag || drag.id !== e.pointerId || !canvas.hasPointerCapture(e.pointerId)) return
     const x = e.clientX - drag.x, y = e.clientY - drag.y
     if (!drag.moved && Math.hypot(x,y) < 3) return
     change(x, y, drag.pan)
     Object.assign(drag, { x: e.clientX, y: e.clientY, moved: true })
   }
-  canvas.onpointerup = e => {
-    if (drag && !drag.moved && !e.button) pick(e.clientX, e.clientY)
+  canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = e => {
+    if (!drag || drag.id !== e.pointerId) return
+    const click = e.type === 'pointerup' && !drag.moved && !e.button
     drag = null
+    if (click) pick(e.clientX, e.clientY)
+    if (settle && !destroyed) defer()
   }
-  canvas.onpointercancel = () => { drag = null }
   canvas.onwheel = e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0015)) }
   canvas.onkeydown = e => {
     const direction = { ArrowLeft: [-12,0], ArrowRight: [12,0], ArrowUp: [0,12], ArrowDown: [0,-12] }[e.key]
@@ -561,8 +593,8 @@ export function mountOutline(host, d, onLine) {
   let page = 0
   const n = 12
   function request() {
-    const rows = d.paths.filter(p => matches(d,p) && p.m.line <= (d.until ?? d.job.lines) &&
-      (d.mode === 'solid' || p.index <= d.index))
+    const limit = lastVisibleLine(d)
+    const rows = d.paths.filter(p => matches(d,p) && p.m.line <= limit)
     page = Math.min(page, Math.max(0, Math.ceil(rows.length / n) - 1))
     const move = step => { page += step; request() }
     const head = box('between', text('Text paths · ' + rows.length),

@@ -17,7 +17,7 @@ export function layerStack(renderer, scene, camera, floor, paths) {
     cache = live = view = undefined
     copy.uniforms.colorTex.value = copy.uniforms.depthTex.value = null
   }
-  function draw(key, first, limit, makeLayer, section) {
+  function draw(key, first, limit, makeLayer, sectionStart) {
     const { width, height } = renderer.domElement
     const all = paths.geometry, count = all.instanceCount
     const original = floor.material
@@ -40,13 +40,13 @@ export function layerStack(renderer, scene, camera, floor, paths) {
           paths.geometry = live
           live.instanceCount = end - start
           floor.visible = renderer.autoClear = false
-        } else if (!section) all.instanceCount = first
+        } else if (!sectionStart) all.instanceCount = first
         // A cut has a static far side above the marker. Keep it in the
         // backdrop without baking in the active layer or its selection.
-        if (section) paths.material.uniforms.backdrop.value = 1
+        if (sectionStart) paths.material.uniforms.backdrop.value = sectionStart
         renderer.setRenderTarget(cache)
         renderer.render(scene, camera)
-        if (section) paths.material.uniforms.backdrop.value = 0
+        if (sectionStart) paths.material.uniforms.backdrop.value = 0
         renderer.setRenderTarget(null)
         floor.visible = renderer.autoClear = true
         live?.dispose()
@@ -60,7 +60,7 @@ export function layerStack(renderer, scene, camera, floor, paths) {
       live.instanceCount = Math.min(count, limit) - start
       renderer.render(scene, camera)
     } finally {
-      if (section) paths.material.uniforms.backdrop.value = 0
+      if (sectionStart) paths.material.uniforms.backdrop.value = 0
       all.instanceCount = count
       paths.geometry = all
       floor.material = original

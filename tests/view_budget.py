@@ -14,7 +14,7 @@ def tree_kib(pid):
         for path in (root / "task").glob("*/children"):
             try:
                 children.update(path.read_text().split())
-            except ProcessLookupError:
+            except (ProcessLookupError, FileNotFoundError):
                 pass
     except (ProcessLookupError, FileNotFoundError):
         return 0

@@ -5,9 +5,17 @@ Run commands from the repository root as a **regular user**. Use a fresh checkou
 ## Linux prerequisites
 
 - Linux x86-64-v3, glibc 2.27+, Git, Bash, curl, tar, GNU coreutils, a C toolchain, Clang 16+, Python 3.11+, Node.js 24.4+ and npm. Tested with Debian 13, Clang 19 and Node.js 26.
-- For the viewer: Google Chrome stable, a working browser sandbox, a graphical session and preferably WebGL 2. DejaVu Sans Mono and Noto Sans CJK JP are recommended. A keyboard-accessible path list is available if WebGL is unavailable.
+- For the viewer: Google Chrome stable or a compatible Chromium build, a working browser sandbox, a graphical session and preferably WebGL 2. DejaVu Sans Mono and Noto Sans CJK JP are recommended. A keyboard-accessible path list is available if WebGL is unavailable.
 - For slicing only: the tested **Debian 13** build of PrusaSlicer 2.9.2, Bubblewrap, util-linux and permission to create an unprivileged user namespace.
 - A Debian example for the system prerequisites, after reviewing the packages: `sudo apt install git build-essential clang curl ca-certificates python3 python3-venv fonts-dejavu-core fonts-noto-cjk`. Install a sufficiently new [Node.js](https://nodejs.org/) and [Chrome](https://www.google.com/chrome/) separately.
+
+The default Playwright channel is Google Chrome. To use a trusted local
+Chromium installation instead, set its absolute executable path in the
+same shell before setup, testing or launch. For example, on Arch Linux
+with Chromium installed in `/usr/lib/chromium`, run
+`export KESSHO_CHROMIUM_EXECUTABLE=/usr/lib/chromium/chromium`.
+The browser sandbox remains enabled. Use the actual browser executable
+and avoid wrappers that add profile, extension or sandbox flags.
 
 ## Build and verify
 
@@ -22,7 +30,9 @@ build/kessho --help
 
 The installer checks the pinned Blood 0.0.23 release manifest and archive before extraction. It will not replace an existing installation. For later shells repeat just the PATH export. If your compiler is versioned, set `BLOOD_CC` to its absolute path, for example `export BLOOD_CC=/usr/bin/clang-19`. The [compiler notes](preflight.md) describe the Linux target.
 
-`tools/check` runs the native build, seeded properties, finite-state checks, hostile-input checks and the two [Tear](https://www.npmjs.com/package/@anomaly/tear) property tests. A viewer is not needed. For one synthetic example run `build/kessho --text engine/testdata/worked.txt`. It intentionally returns exit code **1** (partial evidence), not 0. See [CLI exit semantics](../engine/README.md).
+`tools/check` runs the native build, seeded properties, finite-state checks, hostile-input checks and four [Anomaly Tear](https://www.npmjs.com/package/@anomaly/tear) properties. Run it on every PR. To repeat just the properties after a build, use `node --test tests/*.tear.test.mjs`. These tests need no browser. See [generated invariants](verification.md#generated-invariants).
+
+For one synthetic example run `build/kessho --text engine/testdata/worked.txt`. It intentionally returns exit code **1** for partial evidence. See [CLI exit semantics](../engine/README.md).
 
 ## Open the workbench
 
