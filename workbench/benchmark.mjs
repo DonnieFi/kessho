@@ -61,6 +61,8 @@ async function run(layers, webgl) {
           samples.push(performance.now()-start)
         }
         c.addEventListener('pointerdown', () => { c.dataset.atPick = c.dataset.detail }, { once:true })
+        c.addEventListener('pointerup', () => { c.dataset.atRelease = c.dataset.detail },
+          { once:true, capture:true })
         return { draw_count:+c.dataset.drawn, frames_ms:samples }
       })
       Object.assign(metrics,timing)
@@ -75,6 +77,8 @@ async function run(layers, webgl) {
       metrics.pick_ms = now()-pick
       metrics.pick_mode = await canvas.getAttribute('data-at-pick')
       assert.equal(metrics.pick_mode, layers > 4 ? 'sampled' : 'full')
+      assert.equal(await canvas.getAttribute('data-at-release'), metrics.pick_mode,
+        'the pick must use the detail level visible when the pointer went down')
       metrics.line = Number(await canvas.getAttribute('data-picked'))
       const settle = now()
       // Software motion can draw all paths at reduced resolution until idle.

@@ -273,15 +273,16 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
   let key, raf, drag, settle, detailed, quick, sample, filtered, previewLayer, overview, destroyed = false
   let dynamicSlot = -1, dynamicLine
   let drawnWidth = 0, drawnHeight = 0
+  let previewPending = false
   const request = (motion = false) => {
     if (destroyed) return
-    if (motion === true && (software || filtered?.length > 12000)) defer()
+    if (motion === true && (software || filtered?.length > 12000)) previewPending = true
     if (!raf) raf = requestAnimationFrame(draw)
   }
   function defer() {
     clearTimeout(settle)
     settle = setTimeout(() => {
-      if (inMotion()) return defer()
+      if (drag || inMotion()) return defer()
       settle = null
       request()
     }, 220)
@@ -332,6 +333,12 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
 
   function draw() {
     raf = 0
+    // A busy compositor can delay this frame beyond the idle interval.
+    // Start settling here so every queued scrub gets its preview first.
+    if (previewPending) {
+      previewPending = false
+      defer()
+    }
     const w = canvas.clientWidth, h = canvas.clientHeight
     drawnWidth = w
     drawnHeight = h
@@ -518,20 +525,26 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
   canvas.onpointerdown = e => {
     if (drag) return
     canvas.setPointerCapture(e.pointerId)
-    drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.shiftKey || e.button !== 0 || d.pan }
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false,
+      pan: e.shiftKey || e.button !== 0 || d.pan }
+    // The idle timer may already have queued a full redraw. Keep the
+    // pressed geometry visible until the matching pointer releases it.
+    if (paths.geometry === sample) defer()
   }
   canvas.onpointermove = e => {
-    if (!drag || !canvas.hasPointerCapture(e.pointerId)) return
+    if (!drag || drag.id !== e.pointerId || !canvas.hasPointerCapture(e.pointerId)) return
     const x = e.clientX - drag.x, y = e.clientY - drag.y
     if (!drag.moved && Math.hypot(x,y) < 3) return
     change(x, y, drag.pan)
     Object.assign(drag, { x: e.clientX, y: e.clientY, moved: true })
   }
-  canvas.onpointerup = e => {
-    if (drag && !drag.moved && !e.button) pick(e.clientX, e.clientY)
+  canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = e => {
+    if (!drag || drag.id !== e.pointerId) return
+    const click = e.type === 'pointerup' && !drag.moved && !e.button
     drag = null
+    if (click) pick(e.clientX, e.clientY)
+    if (settle && !destroyed) defer()
   }
-  canvas.onpointercancel = () => { drag = null }
   canvas.onwheel = e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0015)) }
   canvas.onkeydown = e => {
     const direction = { ArrowLeft: [-12,0], ArrowRight: [12,0], ArrowUp: [0,12], ArrowDown: [0,-12] }[e.key]

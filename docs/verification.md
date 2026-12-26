@@ -32,12 +32,21 @@ logical CPU, alternating order. Output bytes matched. On a Radeon 780M,
 48 layer changes after warm-up in a 98,304-move scene created zero WebGL
 buffers, down from 288. The calls uploaded 1,880 bytes instead of 2,327,000.
 Across three paired runs, median time through pixel readback remained about
-33 ms. The [scrubbing test](../workbench/test/scrubbing.test.mjs) checks
-buffer reuse and source selection.
+33 ms. The [scrubbing test](../workbench/test/scrubbing.test.mjs) holds
+the first frame for 300 ms to exercise a slow compositor. It checks the
+exact selected source line in all 13 preview draws, zero extra buffers
+after warm-up and restoration of all 12,800 paths at idle. A 500 ms
+pointer hold verifies that selection uses the preview visible on press.
+This covers a race found while investigating a 1,483 ms pick in the large
+software-rendered scene. An idle redraw could switch to full geometry
+between press and release. The benchmark now compares both detail levels.
 
 One small SwiftShader run reached a 65 ms p95, above the local relative
-limit of 55.6 ms and within the 150 ms absolute budget. Three repeats
-passed with the original limits. See [timing methodology](view-budget.md)
+limit of 55.6 ms and within the 150 ms absolute budget. During a concurrent
+build, the 1,024-move native case took 4.09 ms at the median against a
+2.95 ms relative limit. The same binary took 1.70, 1.73 and 2.09 ms
+in isolation. Both checks passed three repeats with the original limits.
+See [timing methodology](view-budget.md)
 for what these synthetic checks measure.
 
 The sections below retain the development experiments and their original
