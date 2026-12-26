@@ -149,7 +149,7 @@ function bounds(d) {
   const b = new T.Box3()
   const point = new T.Vector3()
   for (const p of d.paths) {
-    if (!inScope(d, p) || (!p.fresh && !d.nonDeposit)) continue
+    if (!inScope(d, p) || (!p.trace && !d.nonDeposit)) continue
     b.expandByPoint(point.fromArray(p.a))
     b.expandByPoint(point.fromArray(p.b))
   }
@@ -194,7 +194,7 @@ function instances(paths, origin, preview = false) {
     ids[4*i] = p.index
     ids[4*i+1] = p.m.line
     ids[4*i+2] = p.m.tool ?? -1
-    ids[4*i+3] = Number(p.fresh)
+    ids[4*i+3] = Number(p.trace)
   })
   g.setAttribute('startPoint', new T.InstancedBufferAttribute(starts, 3))
   g.setAttribute('endPoint', new T.InstancedBufferAttribute(ends, 3))
@@ -210,7 +210,7 @@ function updateStrand(g, slot, path, origin) {
   const { startPoint, endPoint, info } = g.attributes
   for (const [target, v] of [[startPoint,path.a],[endPoint,path.b]])
     target.setXYZ(slot, v[0]-origin.x, v[1]-origin.y, v[2]-origin.z)
-  info.setXYZW(slot, path.index, path.m.line, path.m.tool ?? -1, Number(path.fresh))
+  info.setXYZW(slot, path.index, path.m.line, path.m.tool ?? -1, Number(path.trace))
   for (const attr of [startPoint,endPoint,info]) {
     attr.addUpdateRange(slot*attr.itemSize, attr.itemSize)
     attr.needsUpdate = true
@@ -228,7 +228,8 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
   const scale = box('scale')
   const flag = box('flag')
   const empty = box('no-geometry', 'No resolved paths in this view')
-  const warning = box('geometry-warning', 'Incomplete geometry · supported paths only')
+  const warning = box('geometry-warning'+(d.positive?' positive':''),d.positive?'Positive E · deposition unknown':
+    'Incomplete geometry · supported paths only')
   const preview = box('preview-label', 'Sampled preview · settling')
   node.append(canvas, axes, scale, flag, empty, warning, preview)
   const context = canvas.getContext('webgl2',{ antialias:d.paths.length <= 50000, alpha:false })
@@ -601,11 +602,11 @@ export function mountOutline(host, d, onLine) {
       box('with-icon', iconButton('prev','Previous paths', () => move(-1), { disabled: !page }),
         mono((page+1) + ' / ' + Math.max(1, Math.ceil(rows.length/n))),
         iconButton('next','Next paths', () => move(1), { disabled: (page+1)*n >= rows.length })))
-    const buttons = rows.slice(page*n,page*n+n).map(({m,fresh}) =>
+    const buttons = rows.slice(page*n,page*n+n).map(({m,trace}) =>
       button('Choose path L' + m.line, () => onLine(m.line),
         { 'aria-pressed':m.line === d.focus?.m.line, 'data-line':m.line },
         mono('L'+m.line), text(tool(m.tool)), span('',m.feature),
-        span('grow'), mono(fresh ? 'Advance' : 'Motion')))
+        span('grow'), mono(trace ? (d.positive ? 'Positive E' : 'Advance') : 'Motion')))
     list.replaceChildren(head, box('hint','Resolved paths · ' + (d.mode === 'solid' ? 'all layers' : 'to selected layer') +
       '. S opens any original line.'), ...buttons)
   }

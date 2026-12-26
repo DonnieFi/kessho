@@ -7,17 +7,20 @@ locked dependencies (`npm ci --prefix workbench --ignore-scripts --no-audit
 
 ## Studio · prepare an STL, slice locally, inspect and compare
 
-The desktop can also open on an empty plate. The optional Studio host uses
-the same offline inspector, native analyzer and receipt format. Start it with:
+The Studio host uses the offline inspector, native analyzer and receipt
+format. To slice for the Centauri Carbon 2 or Bambu Lab P1S, follow
+[setup](../docs/setup.md#install-the-cc2-and-p1s-slicers). Once the
+engines are installed, start Studio with
 
-    node workbench/host.mjs --studio --preset .local/ender3.ini --vortex
+    tools/studio
 
-See [setup](../docs/setup.md#reproduce-the-vortex-demo) to derive the local profile (SHA-256
-36b36d217d83f32de1fdf038b209138ba0a0edfc271a181b8b05941c64f83a9f).
-Omit `--preset` and its value for geometry and inspection only. Omit `--vortex`
-unless you generated the original example. Offline tools are the default;
-add `--local-ai` to opt into local model advice. The plain host invocation
-below is the inspector.
+The wrapper enables `--studio --slicers`. For Ender-3, derive the separate
+[PrusaSlicer preset](../docs/setup.md#reproduce-the-vortex-demo) and pass
+`--preset .local/ender3.ini`. Run `node workbench/host.mjs --studio`
+for geometry, G-code imports and comparison alone. Add `--vortex` if
+you generated the example. The wrapper detects that file automatically.
+See the [slicer walkthrough](../docs/slicer-comparison.md) for results,
+engine versions and caveats.
 
 1. **Open STL** or drop a single regular ASCII or binary STL (8 MiB limit).
    Units are assumed to be mm. Dragging changes the camera, not the part.
@@ -28,13 +31,15 @@ below is the inspector.
    axis-aligned directions plus the current pose, preferring lower height
    then more coplanar triangle area. Neither result predicts adhesion.
 2. **Slice plate** materializes that precise pose again on the host.
-   The host invokes an isolated, independent system PrusaSlicer 2.9.2 via
-   Bubblewrap on Linux, not an LLM or a native Blood slicing algorithm.
-   Ender-3, PLA, 0.40 mm nozzle, 0.20 mm first layer. Available layer heights
-   0.15/0.20/0.25 mm; infill 10/15/20/30 percent; supports on/off. Envelope
-   215 × 215 × 250 mm is a conservative part check, not print clearance.
-   Check slice.mjs for the version, profile and resolved-setting guards.
-   The optional real tests use KESSHO_SLICER_PRESET pointing to this file.
+   **Slice & compare** runs two isolated engines on the same pose and
+   printer. CC2 offers ElegooSlicer and OrcaSlicer. P1S offers Bambu Studio
+   and OrcaSlicer. Both use PLA, a 0.40 mm nozzle and 0.20 mm first layer.
+   Available layer heights are 0.15, 0.20 and 0.25 mm with infill of 10,
+   15, 20 or 30 percent and supports on or off. The 215 × 215 × 250 mm
+   preparation envelope checks part size only. See [external.mjs](external.mjs)
+   and [slicers.py](slicers.py) for the handoff. The Ender-3 adapter in
+   [slice.mjs](slice.mjs) uses a separate PrusaSlicer 2.9.2 installation.
+   Its optional tests use `KESSHO_SLICER_PRESET` pointing to the reviewed file.
    The analyzer also limits a job to 100,000 moves and 250,000 lines. A
    generated export can reach those limits well below 8 MiB. Failed slices
    leave the STL and earlier accepted slices in place.
@@ -42,10 +47,16 @@ below is the inspector.
    Cutaway, click a strand, press S. **Ask** returns to the matching pose to
    ask about the slice. Back in **Prepare**, change one setting, slice again
    and **Compare**. A revision without a corresponding slice has no estimate.
-   Up to four recent slices are kept in this window. Changes can affect
-   geometry, settings and estimates; attribution isn't implied.
+   Up to four recent slices are kept in this window. **Overlay layer paths**
+   shows exact segment matches at common heights for the same printer
+   and pose. Choose **Compare slicer settings** for resolved defaults.
+   For existing plain G-code choose **Compare declared settings** to
+   trace available fields to source lines. Studio requests extra native
+   facts via `--process-details`. For single-colour jobs, try **Next
+   bridge A** and **Next bridge B** independently.
 4. **Save G-code** deliberately saves a byte-identical external slicer export
-   for review only, after a separate confirmation. **Export report** writes
+   for review only, after a separate confirmation. **Save 3MF** preserves
+   the corresponding sliced CC2 or P1S project. **Export report** writes
    the unmodified native JSON plus a separate .transfer.json when there is
    a local slice. It records original, posed, preset, program and G-code
    hashes, requested and resolved settings and the receipt hash. Review
@@ -57,6 +68,8 @@ below is the inspector.
 Examples: “Will it fit?”, “What’s the size?”, “Lay it flat”, “Rotate X by
 90°”, “Use 0.15 mm layers”, “Set infill to 20%”, “How many layers?”. Facts
 and edit previews are calculated by tools, not taken from model prose.
+**Compare both slices** explains time and mass differences offline.
+Use `--local-ai` to offer model advice on other questions.
 The optional local advisor runs Qwen 3.5 (qwen3.5:9b) through an existing
 Ollama on 127.0.0.1:11434. No model download, service start or cloud API.
 It gets the question, a bounded recent dialogue and numerical model summary
@@ -66,18 +79,42 @@ slicing and inspection don't need the model.
 
 For an agent, install the optional dependencies in workbench/agent using
 npm ci --prefix workbench/agent --ignore-scripts --no-audit --no-fund.
-Register a stdio command in your own client (no shared server needed):
+Register one of these stdio commands in your own MCP client. Use absolute
+paths and choose the input files before launch.
 
-    node /absolute/path/workbench/agent/server.mjs /absolute/path/to/part.stl
+    node /absolute/path/workbench/agent/server.mjs /absolute/path/to/part.stl --target bambu-p1s
+    node /absolute/path/workbench/agent/server.mjs --compare /absolute/a.gcode /absolute/b.gcode
 
-The operator chooses a single regular, non-symlink STL at startup.
+For example, to register a model in [Codex CLI](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+from the repository root, substitute your file path and run
+
+    codex mcp add kessho -- node "$PWD/workbench/agent/server.mjs" /absolute/path/to/part.stl --target bambu-p1s
+
+Registration persists in the client. Replace or remove it when switching
+files. The bridge is local, but a client can send summaries, estimates and
+fingerprints to its provider. Review that client's settings before use.
+Neither MCP mode requires Ollama.
+
+In model mode choose a single regular, non-symlink STL up to 8 MiB.
+Supported targets are `bambu-p1s`, `orca-p1s`, `elegoo-cc2`, `orca-cc2`
+and `prusa-ender3` (default). Choose the same target in Studio.
 **describe_model** returns a geometry summary. **preview_change** accepts
 an action such as {"op":"lay_flat"} and, optionally, a checked starting
 plan in *from*. To match an edited pose, select **Agent proposal → Share
 context** and use the summary's plan. Paste the returned *proposal* object,
 not the whole response, to preview it on the desktop. A stale fingerprint
-or different plan is rejected. The two tools cannot save, apply, slice,
-arbitrarily read files or send to a printer. For accessibility clients
+or different starting plan or target is rejected. The original proposal
+schema applies only to Ender-3. Other targets require a target-bound
+`kessho.proposal/2` packet.
+
+In `--compare` mode choose two regular, non-symlink G-code files up to
+8 MiB each. The built native analyzer reads them at startup. The sole
+tool **describe_comparison** takes no arguments. It returns a filtered
+summary of each export, estimate source lines and B minus A. Missing
+values remain null. Paths, free-form comments and G-code stay out of the
+result. The client cannot select another file through a tool call.
+
+Neither mode can save, apply, slice or send to a printer. For accessibility clients
 already driving this window, window.kesshoAgent.snapshot() and
 .propose(packet) expose the same review boundary without a listening port.
 Do not grant agents general desktop control just to use this interface.

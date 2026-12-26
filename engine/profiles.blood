@@ -5,14 +5,16 @@ namespace kessho
 pub struct ImportChoice {
     pub slicer: str = "auto",
     pub printer: str = "auto",
+    pub process_details: bool = false,
 }
 
 pub fn known_slicer(v: str) -> bool {
-    v == "auto" || v == "elegoo" || v == "cura" || v == "prusa"
+    v == "auto" || v == "elegoo" || v == "cura" || v == "prusa" || v == "orca" || v == "bambu"
 }
 
 pub fn known_printer(v: str) -> bool {
-    v == "auto" || v == "cc2" || v == "ender3" || v == "neptune3" || v == "s5" || v == "s7"
+    v == "auto" || v == "cc2" || v == "ender3" || v == "neptune3" || v == "s5" ||
+        v == "s7" || v == "p1s"
 }
 
 priv fn where_fact(job: Job, key: str) -> u64 {
@@ -23,6 +25,8 @@ priv fn where_fact(job: Job, key: str) -> u64 {
 priv fn family(v: str) -> view str {
     if v == "Cura_SteamEngine 5.0.0" { return "cura" }
     if prusa_version(v) { return "prusa" }
+    if orca_version(v) { return "orca" }
+    if v == "BambuStudio 02.09.02.65" { return "bambu" }
     if v == "ElegooSlicer 1.5.3.5" || v.starts_with("ElegooSlicer 1.5.3.5 on ") { return "elegoo" }
     ""
 }
@@ -34,6 +38,7 @@ priv fn machine(v: str) -> view str {
         "NEPTUNE3" | "Elegoo Neptune-3" => "neptune3",
         "Ultimaker S5" => "s5",
         "Ultimaker S7" => "s7",
+        "Bambu Lab P1S" | "Bambu Lab P1S 0.4 nozzle" => "p1s",
         "Elegoo Centauri Carbon 2" | "Elegoo Centauri Carbon 2 0.4 nozzle" | "CC2" => "cc2",
         _ => "",
     }
@@ -57,7 +62,11 @@ priv fn bind_printer(choice: ImportChoice, legacy: bool, mut job: Job) -> str {
             ultimaker_line = f.line
             continue
         }
-        let id = machine(f.value)
+        // This probe variant was observed as a Prusa model, not a general
+        // machine alias. Conflicting or duplicate declarations cannot bind it.
+        let probe = f.key == "printer_model" && f.value == "ENDER3BLTOUCH" &&
+            fact(job,"printer_model") == f.value && fact(job,"import_slicer") == "prusa"
+        let id = if probe { "ender3" } else { machine(f.value).to_owned() }
         if id.is_empty() {
             if f.key == "printer_settings_id" { continue }
             invalid(mut job, f.line, "unsupported-printer")
@@ -68,7 +77,7 @@ priv fn bind_printer(choice: ImportChoice, legacy: bool, mut job: Job) -> str {
             invalid(mut job, f.line, "printer-conflict")
             return ""
         }
-        value = id.to_owned()
+        value = id
         line = f.line
     }
     if value.is_empty() && choice.printer != "auto" { value = choice.printer.clone() }
@@ -123,6 +132,8 @@ pub fn qualify(choice: ImportChoice, mut job: Job, mut state: State) {
     }
     if name.starts_with("PrusaSlicer ") && id != "prusa" ||
         name.starts_with("Cura_SteamEngine ") && id != "cura" ||
+        name.starts_with("OrcaSlicer ") && id != "orca" ||
+        name.starts_with("BambuStudio ") && id != "bambu" ||
         name.starts_with("ElegooSlicer ") && id != "elegoo" {
         invalid(mut job,line,"unsupported-slicer-version")
         return
@@ -146,6 +157,7 @@ pub fn qualify(choice: ImportChoice, mut job: Job, mut state: State) {
             let target = machine(f.value)
             if f.key == "export_flavor" || f.key == "target_machine" || f.key == "printer_hint" ||
                 (f.key == "gcode_flavor" && config != "klipper") ||
+                (f.key == "printer_model" && f.value == "ENDER3BLTOUCH") ||
                 ultimaker_family(f) || ((f.key == "printer_model" || f.key == "printer_settings_id") &&
                  !target.is_empty() && target != "cc2") {
                 let source = f.line
@@ -159,6 +171,48 @@ pub fn qualify(choice: ImportChoice, mut job: Job, mut state: State) {
     record(mut job,line,"import_slicer",id.clone())
     let model = bind_printer(choice,false,mut job)
     if job.state == "invalid" { return }
+    if id == "bambu" || id == "orca" {
+        let cc2 = id == "orca" && model == "cc2" && config == "klipper"
+        let p1s = model == "p1s" && config == "marlin"
+        let settings = where_fact(job,"printer_settings_id")
+        if settings > 0 && machine(fact(job,"printer_settings_id")) != model {
+            invalid(mut job,settings,"unsupported-printer")
+            return
+        }
+        if (!cc2 && !p1s) || where_fact(job,"export_flavor") > 0 ||
+            (where_fact(job,"nozzle_diameter") > 0 && decimal(fact(job,"nozzle_diameter")) != .Some(400000)) {
+            invalid(mut job,line,"unsupported-profile")
+            return
+        }
+        if cc2 { return }
+        state.p1s = true
+        job.explicit_layers = false
+        // The single-filament Orca P1S footer has a scalar, not a
+        // separate total. Never sum a vector or replace a disputed total.
+        if id == "orca" && where_fact(job,"total_g") == 0 && fact(job,"filament") == "1" {
+            let grams = fact(job,"used_g").to_owned()
+            let source = where_fact(job,"used_g")
+            let n = decimal(grams)
+            if (n ?? -1) >= 0 {
+                record(mut job,source,"total_g",grams)
+                job.declared_micro_g = n
+            } else if source != 0 {
+                issue(mut job,source,"invalid-declaration","used_g","slicer mass")
+            }
+        }
+        // An AMS routine or a virtual tool comment does not identify a
+        // logical channel or establish its retraction debt.
+        job.requests_known = false
+        job.changes_known = false
+        job.advances_known = false
+        state.unknown_debt = true
+        issue(mut job,line,"p1s-channel-unknown","P1S","tool history, recovery, material and pricing")
+        if job.tower_basis != "explicit-include" && job.tower_basis != "explicit-skip" {
+            job.tower_basis = "not-cc2"
+            state.tower_action = .Unknown
+        }
+        return
+    }
     let griffin = model == "s5" || model == "s7"
     let single = model == "ender3" || model == "neptune3"
     let tested = model == "ender3" || (id == "cura" && model == "s5") ||
@@ -192,6 +246,8 @@ pub fn qualify(choice: ImportChoice, mut job: Job, mut state: State) {
 pub fn accounting_model(job: Job) -> str {
     if fact(job,"import_slicer").is_empty() { return "cc2/1 (independent E mode)" }
     let id = fact(job,"import_printer")
+    if id == "cc2" { return "cc2/1 (independent E mode)" }
+    if id == "p1s" { return "P1S (Marlin XYZ and E, channel history unknown)" }
     if id == "s5" || id == "s7" { return "Griffin (explicit E only)" }
     "Marlin single (G90/G91 set E mode)"
 }
@@ -199,7 +255,10 @@ pub fn accounting_model(job: Job) -> str {
 // A short allow-list of validated, non-motion rows in the supported dialects.
 // Never treat a whole prefix or an extra command as an inert configuration.
 pub fn auxiliary_export(code: str, args: str, s: State) -> bool {
-    if !s.cura && !s.prusa { return false }
+    if s.p1s {
+        if p1s_auxiliary(code,args) { return true }
+        if code != "M201" && code != "M203" && code != "M204" && code != "M205" { return false }
+    } else if !s.cura && !s.prusa { return false }
     if code == "M105" { return args.is_empty() }
     if code == "M84" && args == "X Y E" { return true }
     if code == "M413" || code == "M420" { return args == "S0" || args == "S1" }

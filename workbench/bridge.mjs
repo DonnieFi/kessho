@@ -46,7 +46,7 @@ export function verify(wire, files) {
 
 // One exclusive operation and one immutable receipt per window. Browser data
 // never supplies filenames, output locations, executable paths or shell text.
-export function session(directory) {
+export function session(directory,{processDetails=false}={}) {
   let current, busy = false
   async function analyze({ inputs, tower = 'profile', rate = '', profiles = [] }) {
     if (busy) throw Error('Analysis already running.')
@@ -58,6 +58,7 @@ export function session(directory) {
         throw Error('Invalid analysis options.')
       const files = inputs.map(bytes)
       const args = ['--json', '--tower', tower]
+      if (processDetails) args.push('--process-details')
       if (!Array.isArray(profiles) || (profiles.length && profiles.length !== files.length))
         throw Error('Choose one profile for each input.')
       profiles.forEach((profile,i) => {
@@ -66,8 +67,8 @@ export function session(directory) {
             Object.keys(profile).some(key => !['slicer','printer'].includes(key)))
           throw Error('Invalid import profile.')
         const {slicer='auto', printer='auto'} = profile
-        if (!['auto','elegoo','cura','prusa'].includes(slicer) ||
-            !['auto','cc2','ender3','neptune3','s5','s7'].includes(printer))
+        if (!['auto','elegoo','cura','prusa','orca','bambu'].includes(slicer) ||
+            !['auto','cc2','p1s','ender3','neptune3','s5','s7'].includes(printer))
           throw Error('Unknown import profile.')
         if (slicer !== 'auto') args.push(i ? '--slicer-b' : '--slicer-a',slicer)
         if (printer !== 'auto') args.push(i ? '--printer-b' : '--printer-a',printer)

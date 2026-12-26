@@ -20,6 +20,10 @@ priv fn options(args: Vec<str>) -> Option<Options> {
         if !positional && v == "--" { positional = true }
         else if !positional && v == "--json" { o.json = true }
         else if !positional && v == "--text" { o.json = false }
+        else if !positional && v == "--process-details" {
+            o.a.process_details = true
+            o.b.process_details = true
+        }
         else if !positional && (v == "--slicer-a" || v == "--slicer-b" ||
             v == "--printer-a" || v == "--printer-b") {
             if at >= args.len() { return .None }
@@ -134,7 +138,7 @@ pub fn exit_code(report: Report) -> u8 {
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
     fails { std.sys.IoError } {
     let args = std.os.args()
-    let usage = "usage: kessho [--json|--text] [--slicer-a auto|cura|prusa|elegoo] [--printer-a auto|ender3|neptune3|s5|s7|cc2] [--slicer-b ID] [--printer-b ID] [--price TOOL:CUR:PER_KG] [--tower profile|include|skip|unknown] [--] FILE|- [FILE|-] or --pair-stdin BYTES_A"
+    let usage = "usage: kessho [--json|--text] [--process-details] [--slicer-a auto|cura|prusa|elegoo|orca|bambu] [--printer-a auto|ender3|neptune3|s5|s7|cc2|p1s] [--slicer-b ID] [--printer-b ID] [--price TOOL:CUR:PER_KG] [--tower profile|include|skip|unknown] [--] FILE|- [FILE|-] or --pair-stdin BYTES_A"
     if args.len() == 1 && args[0] == "--help" {
         std.sys.Stdio.write_out("$usage\n")?
         return 0

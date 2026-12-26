@@ -7,6 +7,8 @@ import {openWindow} from '../host.mjs'
 import {desktop,digest,materialize} from '../studio.mjs'
 import {context,decodeAdvice,localAdvisor,model} from '../assistant.mjs'
 import {request} from '../ui/intent.js'
+import {compareAnswer} from '../ui/chat.js'
+import {targets} from '../external.mjs'
 import {parseSTL,writeSTL} from '../ui/mesh.js'
 import {initialPlan,checkedPlan,preview,summary,answer,sliceFacts,propose} from '../ui/plan.js'
 
@@ -89,6 +91,38 @@ test('offline requests parse signed axes and distinguish physical size from slic
   assert.match(answer({...facts,slice},'slice'),/2 layers.*10m 15s.*6\.54321 g.*partial/)
   assert.equal(sliceFacts({state:'invalid'}),null)
   assert.equal(sliceFacts(null),null)
+})
+
+test('comparison questions use both receipts locally and keep missing quantities unknown',()=>{
+  for (const question of ['Compare both slices','Which is faster?', 'A vs B', 'Which slicer uses less PLA?',
+    'What’s the difference?', 'What changed?', 'Compare the print time and material'])
+    assert.equal(request(question).topic,'compare',question)
+  assert.equal(request('Which slicer am I using?').topic,'setup')
+  assert.equal(request('Which is faster if I lay it flat?').hypothetical.op,'lay_flat')
+  assert.match(compareAnswer(null),/No comparison/)
+  const slice={layerCount:46,status:'partial',declaredSeconds:1130,declaredGrams:6.07}
+  const a={target:targets[0],slice}
+  const b={target:targets[1],slice:{...slice,declaredSeconds:1041}}
+  const pair={a,b,sameSource:true,samePose:true,sameSettings:true,delta:{declared_s:-89,declared_micro_g:0}}
+  assert.match(compareAnswer(pair),/A · ElegooSlicer · 18m 50s.*\nB · OrcaSlicer · 17m 21s.*\nB estimates 1m 29s less time. Equal estimated mass/)
+  assert.match(compareAnswer({...pair,sameSource:false}),/No comparison/)
+  assert.match(compareAnswer({...pair,delta:{declared_s:null,declared_micro_g:null}}),/Time difference unknown. Mass difference unknown/)
+  const cross=compareAnswer({...pair,b:{...b,target:targets[3]},samePose:false,sameSettings:false})
+  assert.match(cross,/Bambu Lab P1S/)
+  assert.match(cross,/Also changed · printer, pose, requested settings/)
+  assert.match(compareAnswer({...pair,delta:{declared_micro_g:10}}),/0.00001 g more/)
+})
+
+test('advisor labels come from the selected approved profile',async()=>{
+  const data={...facts,profile:'untrusted text'}
+  const safe=context(data,'bambu-p1s')
+  assert.match(safe.profile,/Bambu Lab P1S · Bambu Studio/)
+  assert.doesNotMatch(JSON.stringify(safe),/untrusted text/)
+  assert.throws(()=>context(data,'unknown'),/Unknown printer/)
+  let calls=0
+  const ask=localAdvisor(async()=>{calls++})
+  assert.deepEqual(await ask({query:'Please advise',facts:data,target:'unknown'}),{unavailable:true})
+  assert.equal(calls,0)
 })
 
 test('local advice receives only the bounded context, not the file or ambient fields',async()=>{

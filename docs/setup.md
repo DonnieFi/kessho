@@ -6,7 +6,7 @@ Run commands from the repository root as a **regular user**. Use a fresh checkou
 
 - Linux x86-64-v3, glibc 2.27+, Git, Bash, curl, tar, GNU coreutils, a C toolchain, Clang 16+, Python 3.11+, Node.js 24.4+ and npm. Tested with Debian 13, Clang 19 and Node.js 26.
 - For the viewer: Google Chrome stable or a compatible Chromium build, a working browser sandbox, a graphical session and preferably WebGL 2. DejaVu Sans Mono and Noto Sans CJK JP are recommended. A keyboard-accessible path list is available if WebGL is unavailable.
-- For slicing only: the tested **Debian 13** build of PrusaSlicer 2.9.2, Bubblewrap, util-linux and permission to create an unprivileged user namespace.
+- Slicing requires Bubblewrap, util-linux and permission to create unprivileged user namespaces. For CC2 and P1S use the [optional engines](#install-the-cc2-and-p1s-slicers). For Ender-3 use the tested **Debian 13** build of PrusaSlicer 2.9.2.
 - A Debian example for the system prerequisites, after reviewing the packages: `sudo apt install git build-essential clang curl ca-certificates python3 python3-venv fonts-dejavu-core fonts-noto-cjk`. Install a sufficiently new [Node.js](https://nodejs.org/) and [Chrome](https://www.google.com/chrome/) separately.
 
 The default Playwright channel is Google Chrome. To use a trusted local
@@ -30,7 +30,7 @@ build/kessho --help
 
 The installer checks the pinned Blood 0.0.23 release manifest and archive before extraction. It will not replace an existing installation. For later shells repeat just the PATH export. If your compiler is versioned, set `BLOOD_CC` to its absolute path, for example `export BLOOD_CC=/usr/bin/clang-19`. The [compiler notes](preflight.md) describe the Linux target.
 
-`tools/check` runs the native build, seeded properties, finite-state checks, hostile-input checks and four [Anomaly Tear](https://www.npmjs.com/package/@anomaly/tear) properties. Run it on every PR. To repeat just the properties after a build, use `node --test tests/*.tear.test.mjs`. These tests need no browser. See [generated invariants](verification.md#generated-invariants).
+`tools/check` runs the native build, seeded properties, finite-state checks, hostile-input checks and five [Anomaly Tear](https://www.npmjs.com/package/@anomaly/tear) properties. Run it on every PR. To repeat just the properties after a build, use `node --test tests/*.tear.test.mjs`. These tests need no browser. See [generated invariants](verification.md#generated-invariants).
 
 For one synthetic example run `build/kessho --text engine/testdata/worked.txt`. It intentionally returns exit code **1** for partial evidence. See [CLI exit semantics](../engine/README.md).
 
@@ -43,6 +43,21 @@ node workbench/host.mjs --studio
 ```
 
 Close the window to quit. Open a single STL or import plain G-code. For inspection without preparation, omit `--studio`. The viewer uses a local Chrome window, not a web server. Use `--output /absolute/path/to/a/private/directory` to change the default export folder from `~/Downloads/Kessho`.
+
+## Install the CC2 and P1S slicers
+
+Use a regular Linux x86-64 account. The adapter expects `/usr/bin/python3` (3.11+), `/usr/bin/bwrap` and `/usr/bin/prlimit`. Allow space for about 519 MiB of installed engines and temporary extraction. The installer downloads three official AppImages and the matching Orca profile sources. It checks SHA-256 before extraction, resolves stock inheritance and checks all four resulting profile bundles. Everything stays under the ignored `.local/` directory.
+
+```sh
+tools/install-slicers --download
+tools/install-slicers --check
+KESSHO_TEST_SLICERS=1 node --test workbench/test/external.test.mjs
+tools/studio
+```
+
+Run the download step once. For an offline installation use `tools/install-slicers --from /path/to/assets` with `elegoo.AppImage`, `bambu.AppImage`, `orca.AppImage` and an `orca-profiles/` directory laid out as in [the checksum list](../tools/orca-profiles.sha256). Existing installations are never replaced.
+
+`tools/studio` runs `node workbench/host.mjs --studio --slicers` and enables the Vortex button if the example is present. On Arch Linux it detects the system Chromium binary when no override is set. Add `--preset .local/ender3.ini` for the independently configured Ender-3 adapter. See [the cross-slicer comparison](slicer-comparison.md) for controls and limits.
 
 ## Reproduce the Vortex demo
 

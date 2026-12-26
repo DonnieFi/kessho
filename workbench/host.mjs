@@ -29,7 +29,7 @@ async function resources(studio) {
   await add('', 'ui/index.html', 'text/html; charset=utf-8')
   await add('ui.css', 'ui/ui.css', 'text/css')
   await add('inter.woff2', '../.local/render/inter.woff2', 'font/woff2')
-  for (const name of ['main', 'dom', 'compare', 'panels', 'replay', 'scene', 'stack', 'projection', 'timeline', 'motion', 'imports'])
+  for (const name of ['main', 'dom', 'compare', 'path-diff', 'panels', 'replay', 'scene', 'stack', 'projection', 'timeline', 'motion', 'imports'])
     await add(name + '.js', 'ui/' + name + '.js', 'text/javascript')
   if (studio) {
     await add('studio.css','ui/studio.css','text/css')
@@ -74,7 +74,8 @@ export async function openWindow({
   const executablePath = process.env.KESSHO_CHROMIUM_EXECUTABLE
   if (executablePath && !isAbsolute(executablePath))
     throw Error('KESSHO_CHROMIUM_EXECUTABLE must be an absolute path.')
-  const viewer = session(directory)
+  if (studio?.slicers) await (await import('./external.mjs')).checkInstallation()
+  const viewer = session(directory,{processDetails:Boolean(studio)})
   const extension=studio && (await import('./studio.mjs')).desktop(studio,directory)
   // The launcher may supply reviewed buffers, never a browser-controlled path.
   const titles = examples.map(({ name, title, bytes, pair }) => {
@@ -196,26 +197,27 @@ async function vortexExample() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const usage='usage: node workbench/host.mjs [--output PRIVATE_DIRECTORY] [--studio [--vortex] [--preset PINNED_PROFILE] [--local-ai]]'
+  const usage='usage: node workbench/host.mjs [--output PRIVATE_DIRECTORY] [--studio [--vortex] [--slicers] [--preset PINNED_PROFILE] [--local-ai]]'
   const options=new Map()
   const args=process.argv.slice(2)
   while (args.length) {
     const opt=args.shift()
     if (options.has(opt)) throw Error(usage)
-    if (['--studio', '--local-ai', '--vortex'].includes(opt)) options.set(opt,true)
+    if (['--studio', '--local-ai', '--vortex', '--slicers'].includes(opt)) options.set(opt,true)
     else if (['--output','--preset'].includes(opt) && args[0] && !args[0].startsWith('--'))
       options.set(opt,resolve(args.shift()))
     else throw Error(usage)
   }
-  if (!options.has('--studio') && (options.has('--preset') || options.has('--local-ai') || options.has('--vortex'))) throw Error(usage)
+  if (!options.has('--studio') && (options.has('--preset') || options.has('--slicers') || options.has('--local-ai') || options.has('--vortex'))) throw Error(usage)
   const directory=options.get('--output') || join(homedir(),'Downloads/Kessho')
   const studio = options.has('--studio') ? {
     preset: options.get('--preset'),
+    slicers: options.has('--slicers'),
     ai: options.has('--local-ai'),
     example: options.has('--vortex') ? await vortexExample() : undefined
   } : null
   const { browser } = await openWindow({ directory,studio })
   console.log('Local only. Export destination:', directory)
-  if (studio && !studio.preset) console.log('STL preparation only. Add --preset with the reviewed Ender-3 preset to enable local slicing.')
+  if (studio && !studio.preset && !studio.slicers) console.log('Preparation and inspection only. Enable --slicers for CC2 and P1S or --preset for Ender-3.')
   process.once('SIGINT', () => void browser.close())
 }

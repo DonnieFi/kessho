@@ -80,7 +80,7 @@ pub fn condition(move args: str, end: bool, line: u64, mut s: State, mut job: Jo
     }
     let value = if b.is_empty() { "" } else { b[2..].clone() }
     let parent_tower = s.tower
-    let verdict = if (s.cura || s.prusa) && label != "WIPE_TOWER" { Action.Unknown }
+    let verdict = if (s.cura || s.prusa || s.p1s) && label != "WIPE_TOWER" { Action.Unknown }
         else { predicate(label, value, s.tower_action) }
     let action = if s.action == .Skip || verdict == .Skip { Action.Skip }
         else if s.action == .Unknown || verdict == .Unknown { Action.Unknown }
@@ -138,7 +138,7 @@ pub fn uncertain(code: str, args: str, line: u64, mut s: State, mut job: Job) {
         issue(mut job, line, "conditional-selection", code, "changes, requests, tool")
     } else if code == "G90" || code == "G91" {
         s.absolute = .None
-        if s.single { s.absolute_e = .None }
+        if s.single || s.p1s { s.absolute_e = .None }
     } else if code == "M82" || code == "M83" {
         s.absolute_e = .None
     } else if code == "G0" || code == "G1" || code == "G92" {

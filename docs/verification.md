@@ -1,5 +1,18 @@
 # Verification boundary
 
+## Local slicer comparison
+
+After [installing the optional slicers](setup.md#install-the-cc2-and-p1s-slicers),
+run `KESSHO_TEST_SLICERS=1 node --test workbench/test/external.test.mjs`.
+The opt-in tests run the four real engine and printer combinations, check
+saved project and G-code identities, and exercise rejection of silent
+mesh repair. The [browser cases](../workbench/test/multislice.test.mjs)
+use short synthetic exports through the native reader to check atomic
+pair acceptance, profile changes, layers, source selection and partial
+results. The [bridge cases](../workbench/test/pocket-compare.test.mjs)
+exercise independent navigation for single-colour jobs. Private models and
+exports are excluded. See [the controlled example](slicer-comparison.md#one-controlled-example).
+
 ## Studio source preview
 
 From a [clean setup](setup.md), run `tools/check` and `tools/check-workbench`.
@@ -92,7 +105,7 @@ regression for unidentified retraction is M83 → G1 E−1 → T1 → G1 E.5:
 no prior channel is known, so the new channel cannot safely assert clean
 recovery. See `engine/invariants_tests.blood`.
 
-Run all four Anomaly Tear properties with `tools/check` for each PR. The
+Run all five Anomaly Tear properties with `tools/check` for each PR. The
 [probe](../tests/probe.tear.test.mjs) checks tool order and comment handling
 over 64 generated cases. The [material check](../tests/material.tear.test.mjs)
 uses 128 cases. Two [Studio properties](../tests/studio.tear.test.mjs)
@@ -100,8 +113,10 @@ add 256 cases each and one pinned example apiece. Seed 4262 checks that
 an ambiguous tool reset can only yield an exact signed displacement if the
 possible origins agree or the operator explicitly rebases the selected tool.
 Seed 4263 checks source order, picks and playback prefixes across layer-zero
-gaps in both scrub directions. Together these make 704 generated cases and
-two fixed examples. The Studio checks use the real CLI and projection code.
+gaps in both scrub directions. The [P1S property](../tests/p1s.tear.test.mjs)
+uses seed 6254 to check geometry and estimates under unknown channel history
+across 128 cases and one pinned example. Together these make 832 generated
+cases and three fixed examples. The Studio checks use the real CLI and projection code.
 The browser tests cover GPU rendering separately.
 
 ## Optional external reference

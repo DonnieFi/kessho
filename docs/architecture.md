@@ -2,7 +2,7 @@
 
 **Status:** architectural intent and working source preview, not hardware validation.
 
-The implemented pipeline is **STL → local PrusaSlicer executable → plain G-code → native Blood analysis → viewer**. The middle step is optional for existing exports. The [support matrix](../README.md#slicer-support) distinguishes analysis from slicing. The Python helpers build example inputs, not toolpaths. Full native slicing and fleet management are not part of this version.
+The implemented pipeline is **STL → one or two local slicers → plain G-code → native Blood analysis → viewer**. Existing exports enter directly at the analysis step. The [support matrix](../README.md#slicer-support) distinguishes import, slicing and export. External executables generate toolpaths. The local host checks their output before handing it to Blood.
 
 A new workbench should be useful without buying a printer, signing in to a cloud service, or running an agent. The smallest part that can prove this is a reader for two exported jobs. Building a motion controller or another dashboard first would not answer the comparison question.
 
@@ -29,7 +29,7 @@ Preserve source spans and a way to resolve tool, feature, geometry and path orde
 
 ## What stays outside the engine
 
-- **Slicers:** preserve native presets and unsupported settings. Start with explicit exports. A future adapter must document import, slice, export, upload and start as separate capabilities, per version. A matching profile is not proof of device control.
+- **Slicers.** The host fixes the input mesh, pose, target and allowed overrides before either engine runs. Matching fingerprints bind each artifact to its source. Only a complete, accepted pair enters comparison history. The [adapter matrix](slicer-comparison.md) lists versions and export capabilities. Upload and start remain outside the application.
 - **Workbench:** owns project history, scenario selection, visual editing and comparisons. A change to a mesh, pose, profile, slicer or output invalidates the corresponding current result without deleting history.
 - **Workshop:** owns equipment, spool identity, inventory and calibration. A logical tool, a CANVAS tray and a spool are independent identities. A stale reading is not an available spool.
 - **Optional consumers:** Local tools can read structured results. No model-generated G-code, printer credentials in receipts or authority to print. No device access, dispatch or flashing in the first proof.

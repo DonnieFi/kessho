@@ -1,8 +1,9 @@
 # Reading Kessho v1
 
-A report has `schema: kessho/1` and one or two ordered jobs. A CC2-only
-report uses `rules: cc2/1`. Other qualified imports, mixed pairs and
-rejections can use `rules: exports/1`; check [per-job profiles](../engine/README.md#import-profiles).
+A report has `schema: kessho/1` and one or two ordered jobs. Legacy
+ElegooSlicer CC2 jobs and unqualified traces use `rules: cc2/1`.
+OrcaSlicer (including CC2), Bambu Studio, Cura, PrusaSlicer and rejected
+inputs select `rules: exports/1` for the report. Check [per-job profiles](../engine/README.md#import-profiles).
 Reject an unfamiliar major schema. Ignore extra fields within v1; a changed
 accounting rule requires a new rules ID and reviewed replay. Don't compare
 across rules or reuse a path selection if its job digest changed. JSON order
@@ -183,6 +184,15 @@ invent measured waste, or treat a subtotal as an all-in bill. An identified
 zero advance estimates zero mass even when density is absent.
 
 ## Two-job report
+
+Studio enables `--process-details` to collect extra source-linked process
+facts in delimited configuration sections. The native comparison keeps
+vendor keys separate and compares their literal values. A duplicate
+field or a declaration found on just one side goes into `missing`.
+P1S reports can include `model_time` alongside `normal_time` on the same
+source line. Only the total contributes to `declared_s`. Positive E with
+unknown recovery can have a signed `e_nm` and a null `advance_nm`. Those
+commands remain ineligible for derived material and price comparisons.
 
 All deltas are **B minus A**, in the same units as their job fields. No
 percentage, ranking or assumption that files represent the same part. Compare

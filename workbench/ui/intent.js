@@ -17,6 +17,14 @@ export function request(input, nested=false) {
     if (edit.action) return {hypothetical:edit.action}
     return {text:'That would be a different plan. Ask “What if I lay it flat?” or give an axis and degrees. Time and material estimates require a matching slice.'}
   }
+  if (/^(?:which|what) (?:slicer|printer|profile) (?:am i using|are we using|is (?:selected|active)|did (?:we|i) use)$/.test(q))
+    return {topic:'setup'}
+  // Comparisons read both current receipts locally. A single active
+  // slice is never enough to answer a question about the difference.
+  if (/\b(?:compare|comparison|compared|vs|versus|both (?:slices|slicers|plans|estimates)|a (?:and|or) b|b (?:and|or) a|[ab] faster|what (?:changed|differs)|what(?:['’]s| is) the difference)\b/.test(q) ||
+      /\b(?:which|what)(?: (?:one|slicer|plan|slice))? (?:is|was|takes|uses|will|prints?|needs?|has)\b.*\b(?:faster|quicker|slower|shorter|longer|less|more|fewest|least|lightest|fastest|slowest|fewer)\b/.test(q) ||
+      /\b(?:slicers?|slices|plans|estimates)\b.*\b(?:difference|differ|different|faster|slower|cheaper|less|more)\b/.test(q))
+    return {topic:'compare'}
   if (/^(?:what|how|show|tell|which)\b/.test(q) && /\b(?:dimensions?|size|big|wide|large|deep|tall|volume|build area|envelope)\b/.test(q) &&
     /\b(?:bed|build plate|plate|workspace|printer|build volume|build area|envelope)\b/.test(q)) return {topic:'envelope'}
   if (/\b(?:layer height|layer thickness)\b/.test(q) && /\b(?:current|using|configured|set to|our|my)\b/.test(q) &&

@@ -32,7 +32,7 @@ const WORK_TMPFS_BYTES = 1024 * 1024
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
-function validateOptions(options) {
+export function validateOptions(options) {
   if (options === null || typeof options !== 'object' || Array.isArray(options))
     throw new Error('Slicer options must be an object.')
   const keys = Object.keys(options)
@@ -51,7 +51,7 @@ function validatePresetPath(presetPath) {
     throw new Error('Slicer preset path must be one absolute path.')
 }
 
-function parseBinaryStl(stl) {
+export function parseBinaryStl(stl) {
   if (!Buffer.isBuffer(stl)) throw new Error('STL input must be a Buffer.')
   if (stl.length < 84 || stl.length > STL_LIMIT)
     throw new Error('Binary STL must be between 84 bytes and 8 MiB.')

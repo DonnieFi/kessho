@@ -9,6 +9,9 @@ pub struct Axis {
 pub struct State {
     pub cura: bool = false,
     pub prusa: bool = false,
+    pub p1s: bool = false,
+    pub p1s_xy: bool = false,
+    pub p1s_noted_e_arc: bool = false,
     pub griffin: bool = false,
     pub single: bool = false,
     pub frames: Vec<Frame> = [],
@@ -73,6 +76,7 @@ pub fn lose_extrusion(mut s: State, mut job: Job) {
 
 pub fn lose_modes(mut s: State, mut job: Job) {
     job.motion_known = false
+    s.p1s_xy = false
     lose_position(mut s)
     lose_extrusion(mut s, mut job)
     s.feed = .None
@@ -130,7 +134,10 @@ priv fn coordinate(mut axis: Axis, value: Option<i64>, absolute: Option<bool>) {
 // CC2: G91 overrides M82 temporarily. M83 survives G90. E origin is
 // tool-local in this explicit-command model, never a physical sensor value.
 priv fn extrusion(n: i64, s: State, mut job: Job) -> Option<i64> {
-    let relative = (!s.single && s.absolute == .Some(false)) || s.absolute_e == .Some(false)
+    // A literal relative E word is still an explicit displacement even
+    // when no P1S channel can be named. It has no assignable advance.
+    if s.p1s && s.absolute_e == .Some(false) && s.slot.is_none() { return .Some(n) }
+    let relative = (!s.single && !s.p1s && s.absolute == .Some(false)) || s.absolute_e == .Some(false)
     let .Some(i) = s.slot else { return .None }
     let origin = job.tools[i].origin_nm
     if relative {
@@ -144,6 +151,14 @@ priv fn extrusion(n: i64, s: State, mut job: Job) -> Option<i64> {
     job.tools[i].origin_nm = .Some(n)
     if origin is .Some(e) { return .Some(n - e) }
     .None
+}
+
+priv fn depositing_xy(event: Motion, slot: Option<u64>, job: Job) -> bool {
+    let .Some(i) = slot else { return false }
+    let .Some(a) = event.from_nm else { return false }
+    let .Some(b) = event.to_nm else { return false }
+    (a.x != b.x || a.y != b.y) && job.tools[i].debt_known &&
+        (event.e_nm ?? 0) > job.tools[i].debt_nm
 }
 
 pub fn linear(p: AxisWords, line: u64, mut s: State, mut job: Job) {
@@ -197,6 +212,14 @@ pub fn linear(p: AxisWords, line: u64, mut s: State, mut job: Job) {
         object_line: s.cursor.object_line, flush_line: s.cursor.flush_line,
         from_nm: start, to_nm: finish, feed_nm_min: s.feed, e_nm: delta,
     }
+    // A repeated Prusa path role says nothing about layer-change scripts,
+    // travel or standalone primes. Keep their original unknown attribution.
+    if s.prusa && s.tower == 0 && event.feature_line > 0 && !job.layers.is_empty() &&
+        event.feature_line < job.layers[job.layers.len()-1].line &&
+        !depositing_xy(event,s.slot,job) {
+        event.feature = "Unknown"
+        event.feature_line = 0
+    }
     account(mut event, s.slot, mut job)
     // Cura doesn't guarantee a Z comment. Cite the first depositing motion
     // and its resolved endpoint, not a hop, purge or unrelated travel row.
@@ -240,9 +263,16 @@ pub fn lose_units(mut s: State, mut job: Job) {
 }
 
 pub fn arc(code: str, args: str, line: u64, mut s: State, mut job: Job) {
-    lose_position(mut s)
+    if p1s_arc_end(args,s) is .Some(p) {
+        s.x.pos = .Some(p.x)
+        s.y.pos = .Some(p.y)
+    } else { lose_position(mut s) }
     s.feed = .None
     let e = args.contains("E") || args.contains("e")
+    if s.p1s && e && !s.p1s_noted_e_arc {
+        s.p1s_noted_e_arc = true
+        p1s_arc_notice(mut job)
+    }
     if e { lose_extrusion(mut s, mut job) }
     job.motion_known = false
     issue(mut job, line, "unsupported-arc", code, if e { "geometry, material, time" } else { "geometry, time" })
@@ -258,13 +288,14 @@ pub fn modal(code: str, args: str, line: u64, mut s: State, mut job: Job) -> boo
     } else if code == "G2" || code == "G3" {
         arc(code, args, line, mut s, mut job)
     } else if !args.is_empty() { return false }
+    else if s.p1s && code == "G17" { s.p1s_xy = true }
     else if code == "G20" {
         lose_units(mut s, mut job)
         issue(mut job, line, "unsupported-inches", code, "geometry, material, time")
     } else if code == "G21" { s.mm = true }
     else if code == "G90" || code == "G91" {
         s.absolute = .Some(code == "G90")
-        if s.single { s.absolute_e = s.absolute }
+        if s.single || s.p1s { s.absolute_e = s.absolute }
     }
     else if code == "M82" || code == "M83" { s.absolute_e = .Some(code == "M82") }
     else { return false }

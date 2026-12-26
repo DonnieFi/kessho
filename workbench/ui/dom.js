@@ -34,6 +34,7 @@ export const tool = id => id == null ? 'Unknown' : 'T' + id
 export const letter = i => i === 0 ? 'A' : 'B'
 export const nth = i => i === 0 ? 'a' : 'b'
 export const mm = (nm, precision = 2) => nm == null ? 'Unknown' : (nm / 1e6).toFixed(precision) + ' mm'
+export const grams = g => g.toFixed(6).replace(/(\.\d\d\d*?)0+$/,'$1') + ' g'
 export const duration = seconds => {
   if (seconds == null) return 'Unknown'
   const h = Math.floor(seconds / 3600)

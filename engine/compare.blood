@@ -39,6 +39,18 @@ priv fn profile_value(j: Job, key: str) -> view str {
     v
 }
 
+// Compare only declarations that actually occur. Keep vendor names
+// distinct. Duplicate fields have no unambiguous comparison value.
+priv fn process_profiles(a: Job, b: Job, mut out: Comparison) {
+    for f in a.facts {
+        if !process_field(f.key) || out.different.contains(f.key) || out.missing.contains(f.key) { continue }
+        let x = fact(a,f.key)
+        let y = fact(b,f.key)
+        if x.is_empty() || y.is_empty() { out.missing.push(f.key.clone()) }
+        else if x != y { out.different.push(f.key.clone()) }
+    }
+}
+
 priv fn profiles(a: Job, b: Job, mut out: Comparison) {
     for key in ["slicer", "printer_model", "printer_settings_id", "print_settings_id",
         "nozzle_diameter", "filament_settings_id", "filament_type", "filament_colour",
@@ -57,6 +69,8 @@ priv fn profiles(a: Job, b: Job, mut out: Comparison) {
             else if x != y { out.different.push(key.clone()) }
         }
     }
+    process_profiles(a,b,mut out)
+    process_profiles(b,a,mut out)
     if a.tower_basis != b.tower_basis { out.different.push("tower_basis") }
     out.profiles = if !out.different.is_empty() { "different declarations" }
         else if !out.missing.is_empty() { "incomplete declarations" }

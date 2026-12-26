@@ -1,6 +1,7 @@
 import { $,el,box,span,row,section,text,mono,select,button,iconButton,glyph,notice,dialog } from './dom.js'
 import { parseSTL } from './mesh.js'
-import { initialPlan,checkedPlan,preview,summary,propose,same,mm3,round,compactTime,axes,layers,fills,sliceFacts } from './plan.js'
+import { initialPlan,checkedPlan,preview,summary,propose,same,mm3,round,compactTime,axes,layers,fills,sliceFacts,
+  settings,setupIssue,fits } from './plan.js'
 import { mountChat } from './chat.js'
 import { plate } from './plate.js'
 
@@ -13,26 +14,63 @@ const cleanName=name=>name.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u20
 export function prepare(main) {
   const capabilities=window.kesshoStudio
   const { state,analyze,render,open,workspace,study,stop }=main
+  const targets=capabilities.targets ?? []
+  let target=targets[0], otherId
+  const alternatives=()=>targets.filter(t=>t.printer===target.printer&&t.slicer!==target.slicer)
+  const secondary=()=>alternatives().find(t=>t.id===otherId) ?? alternatives()[0]
+  const engine=t=>t ? t.slicerName+' '+t.version : 'PrusaSlicer 2.9.2'
+  const printer=t=>t?.printerName ?? 'Creality Ender-3'
   const input=el('input',{type:'file',id:'stl',accept:'.stl',hidden:true})
-  const sliceBtn=button('Slice plate',slice,{class:'primary',id:'sliceNow'})
+  const sliceBtn=el('button',{type:'button',class:'primary',id:'sliceNow'})
   document.body.append(input)
   $('.actions').append(sliceBtn)
   let model, revision=0, plan=initialPlan(), view, chart, shown, history=[], future=[], results=[], ordinal=0, inFlight=false
-  const matching=p=>results.find(r=>same(r.plan,p))
+  const matches=(r,p,t)=>r.target===t && same(r.plan,p)
+  const matching=p=>results.find(r=>matches(r,p,target))
   const selected=()=>matching(plan)
-  const current=()=>model && {
-    mesh:model.mesh, sourceSha256:model.sourceSha256, revision,
-    facts:summary(model.mesh,plan,view,selected()?.facts)
+  // Only host-linked slices from this mesh qualify. Identical declarations
+  // on two imports would not establish model identity or a shared pose.
+  function comparison() {
+    if (!model || !state.token || !state.report?.comparison || state.inputs.length!==2 ||
+        !state.inputs.every((f,i)=>f.link && f.modelSha===model.sourceSha256 && f.plan &&
+          f.sha256===state.docs[i]?.job.sha256 && state.docs[i].job.state!=='invalid')) return null
+    const [a,b]=state.inputs.map((f,i)=>({target:f.target,plan:f.plan,settings:f.settings,
+      slice:sliceFacts(state.docs[i].job)}))
+    return {a,b,sameSource:true,samePose:same(a.plan.rotation,b.plan.rotation)&&a.plan.scale===b.plan.scale,
+      sameSettings:same(settings(a.plan),settings(b.plan)),delta:state.report.comparison}
+  }
+  state.sliceComparison=comparison
+  state.askComparison=()=>askAbout(state.inputs[state.active].link)
+  function current() {
+    if (!model) return
+    const entry=selected()
+    const slot=entry?state.inputs.findIndex(f=>f.link===entry.link):-1
+    const facts=slot<0?entry?.facts:sliceFacts(state.docs[slot].job)
+    return {mesh:model.mesh, sourceSha256:model.sourceSha256, revision, target,
+      comparison:slot<0?null:comparison(),facts:summary(model.mesh,plan,view,facts,target)}
   }
   const busy=()=>inFlight||state.busy
-  const chat=mountChat({current,busy,matching,previous:()=>history.at(-1),apply,undo},capabilities)
+  const chat=mountChat({current,busy,matching,previous:()=>history.at(-1)?.plan,
+    previousTarget:()=>history.at(-1)?.target,apply,undo},capabilities)
   const active=()=>state.mode==='prepare'
   function chooseFile() {if (!busy()) {input.value='';input.click()}}
   function bundle() {
     return {sourceSha256:model.sourceSha256, data:model.raw.toBase64(), plan}
   }
+  function lock() {
+    // The progress overlay blocks the pointer. Also lock the keyboard and
+    // native selectors until all pending reads have committed or failed.
+    const flag=busy()
+    for (const node of document.querySelectorAll('header,main,footer')) node.inert=flag
+    for (const node of document.querySelectorAll('.preparing #rail select,.preparing .pairStart')) {
+      if (flag && !node.disabled) {node.dataset.paused='true';node.disabled=true}
+      else if (!flag && node.dataset.paused) {delete node.dataset.paused;node.disabled=false}
+    }
+    if (active()) sliceBtn.disabled=flag||!!model&&!!blocked(target)
+  }
   function wait(flag,caption='') {
     inFlight=flag
+    lock()
     document.body.classList.toggle('building',flag)
     document.body.dataset.operation=caption
     chat.update()
@@ -51,7 +89,7 @@ export function prepare(main) {
       const mesh=parseSTL(raw)
       const sourceSha256=await sha(raw)
       const next=initialPlan()
-      const ready=preview(mesh,next)
+      const ready=preview(mesh,next,target)
       stop()
       release()
       model={raw,sourceSha256,mesh,name:cleanName(file.name)}
@@ -74,34 +112,39 @@ export function prepare(main) {
   input.onchange=()=>{if (input.files[0]) openFile(input.files[0])}
   async function demo() {
     if (busy()) return
+    let file
+    wait(true,'Opening the example…')
     try {
       const raw=Uint8Array.fromBase64(await window.exampleMesh())
-      openFile(new File([raw],'Vortex-42-side.stl'))
+      file=new File([raw],'Vortex-42-side.stl')
     } catch { notice('Example unavailable. Open a local STL instead.') }
+    finally {wait(false)}
+    if (file) openFile(file)
   }
-  function step(next,how) {
-    if (!model||busy()) return
+  function step(next,how,to=target) {
+    if (busy()) return
+    if (!model) {target=to;paint();return}
     try {
       const checked=checkedPlan(next)
-      if (same(checked,plan)) {paint();return}
+      if (same(checked,plan)&&to===target) {paint();return}
       const nextView=same(checked.rotation,plan.rotation)&&checked.scale===plan.scale?
-        view:preview(model.mesh,checked)
-      if (how==='undo') {future.push(plan);history.pop()}
+        {...view,inside:fits(view.size,to)}:preview(model.mesh,checked,to)
+      if (how==='undo') {future.push({plan,target});history.pop()}
       else {
-        history=[...history.slice(-49),plan]
+        history=[...history.slice(-49),{plan,target}]
         if (how==='redo') future.pop()
         else future=[]
       }
-      plan=checked;view=nextView;revision++
+      plan=checked;view=nextView;target=to;revision++
       chat.changed(how==='undo'?'Reverted to the previous settings.':how==='redo'?'Restored this change.':null)
       paint()
     } catch(e) {notice(e.message);paint()}
   }
   function apply(next) {step(next,'edit')}
-  function undo() {if (history.length) step(history.at(-1),'undo')}
-  function redo() {if (future.length) step(future.at(-1),'redo')}
+  function undo() {if (history.length) step(history.at(-1).plan,'undo',history.at(-1).target)}
+  function redo() {if (future.length) step(future.at(-1).plan,'redo',future.at(-1).target)}
   function rotate(axis,degrees) {
-    try {apply(propose(model.mesh,plan,{op:'rotate',axis,degrees}).plan)}
+    try {apply(propose(model.mesh,plan,{op:'rotate',axis,degrees},target).plan)}
     catch(e){notice(e.message)}
   }
   async function exportModel() {
@@ -115,41 +158,60 @@ export function prepare(main) {
     const line=String(error.message).split('\n')[0].replace(/^.*?Error:\s*/,'')
     return !line.includes('/')&&line.length<160?line:'The slicer could not complete this job. Check the mesh and limits.'
   }
-  async function inspectEntry(entry,compare=false) {
-    if (!entry || state.busy) return false
-    const peer=results.find(r=>r!==entry&&!same(r.plan,entry.plan))
-    const batch=peer?[peer,entry]:[entry]
-    const items=batch.map(r=>({name:r.name,bytes:r.bytes,link:r.link,plan:r.plan,modelSha:model.sourceSha256}))
-    const ok=await analyze(items,'profile',state.rate,batch.length-1,compare&&peer?'compare':'inspect')
-    if (!ok) return false
-    const job=state.docs.at(-1)?.job
-    if (!job || job.state==='invalid' || !job.layers.length || !state.docs.at(-1).paths.some(p=>p.fresh) ||
-      job.sha256!==entry.sha256) {
-      notice('No complete path preview. Review the import findings or try a smaller model.')
-      return false
-    }
-    entry.facts=sliceFacts(job)
+  async function inspectBatch(batch,mode,slot) {
+    if (state.busy) return false
+    const items=batch.map(({name,bytes,link,plan,target,sha256,projectSha256,settings})=>
+      ({name,bytes,link,plan,target,sha256,projectSha256,settings,modelSha:model.sourceSha256}))
+    if (!await analyze(items,'profile',state.rate,slot,mode)) return false
+    batch.forEach((r,i)=>{r.facts=sliceFacts(state.docs[i].job)})
     return true
   }
-  async function slice() {
-    if (!model||busy()||!view.inside||!capabilities.slice) return
+  function inspectEntry(entry,compare=false,peer=results.find(r=>r!==entry)) {
+    return inspectBatch(peer?[peer,entry]:[entry],compare&&peer?'compare':'inspect',peer?1:0)
+  }
+  function blocked(t) {
+    if (!capabilities.slice) return 'Start with a verified local preset to enable slicing.'
+    if (model && !fits(view.size,t)) return 'Outside the preparation envelope.'
+    return setupIssue(plan,t)
+  }
+  function slice() {
+    if (!model || busy() || blocked(target)) return
     const previous=selected()
-    if (previous) {void inspectEntry(previous);return}
-    const before=revision
-    wait(true,'Slicing locally in PrusaSlicer…')
+    if (previous) return inspectEntry(previous)
+    return run([target])
+  }
+  async function run(batch) {
+    if (!model || busy() || batch[0]!==target || batch.some(blocked)) return
+    const pair=batch.length===2
+    if (pair && batch[1]!==secondary()) return
+    const before=revision, data=bundle(), entries=[]
+    wait(true)
     try {
-      const result=await window.slicePlate(bundle())
-      const bytes=Uint8Array.fromBase64(result.bytes)
-      if (revision!==before || await sha(bytes)!==result.sha256) throw Error('Stale slice. Try again.')
-      const name=plan.layer.toFixed(2)+' mm · #'+(ordinal+1)
-      const entry={name,plan,bytes,sha256:result.sha256,link:result.link}
-      document.body.dataset.operation='Reading toolpaths in Blood…'
-      if (await inspectEntry(entry)) {
-        ordinal++
-        results=[entry,...results.slice(0,3)]
-        chat.changed(entry.facts.layerCount+' layers · '+compactTime(entry.facts.declaredSeconds)+' slicer estimate. Ask about this slice or change the setup to compare.')
+      // Lock one source and plan across both calls. Neither goes into history
+      // until a single native analysis has accepted both links and hashes.
+      for (const t of batch) {
+        const label=pair?(entries.length?'B':'A')+' · ':''
+        document.body.dataset.operation=label+'Slicing locally in '+engine(t)+'…'
+        const result=await window.slicePlate(t?{...data,target:t.id}:data)
+        const bytes=Uint8Array.fromBase64(result.bytes)
+        if (revision!==before || !result.link || (t && result.target!==t.id) ||
+            await sha(bytes)!==result.sha256) throw Error('Slice identity mismatch. Try again.')
+        const number=ordinal+entries.length+1
+        const name=(t?t.slicerName+' · ':'')+plan.layer.toFixed(2)+' mm · #'+number
+        const {sha256,link,projectSha256,settings}=result
+        entries.push({number,name,plan,target:t,bytes,sha256,link,projectSha256,settings})
       }
-    } catch(e) {notice(errorMessage(e))}
+      document.body.dataset.operation='Reading toolpaths in Blood…'
+      const ok=pair?await inspectBatch(entries,'compare',0):await inspectEntry(entries[0])
+      if (!ok) return
+      ordinal+=entries.length
+      // Count replacements toward the recent-export window so a frequently
+      // repeated pair cannot leave stale links to evicted host artifacts.
+      results=[...entries,...results.filter(r=>r.number>ordinal-4&&!entries.some(e=>matches(r,e.plan,e.target)))]
+      const f=entries[0].facts
+      chat.changed(pair?'Compared '+engine(batch[0])+' and '+engine(batch[1])+' for '+printer(target)+'.':
+        f.layerCount+' layers · '+compactTime(f.declaredSeconds)+' slicer estimate. Ask about this slice or change the setup to compare.')
+    } catch(e) {notice((pair?'Comparison stopped. ':'')+errorMessage(e))}
     finally {wait(false);if (active()) paint()}
   }
 
@@ -172,22 +234,25 @@ export function prepare(main) {
     }
     workspace(mode)
   }
-  function copyExport() {
+  function copyExport(project=false) {
     if (busy()) return
     if (state.playing) state.play()
     state.tape?.pause()
     const d=state.docs[state.active], file=state.inputs[state.active]
     if (!file?.link||!d||!state.token||d.job.state==='invalid') return
-    const hash=d.job.sha256
-    const save=button('Save unchanged export',async ev=>{
+    const hash=project?file.projectSha256:d.job.sha256
+    if (!hash) return
+    const save=button(project?'Save unchanged 3MF':'Save unchanged export',async ev=>{
       if (!ev.isTrusted || busy() || file!==state.inputs[state.active]) return
       save.disabled=true
       try {
-        const item=await window.exportSlice({link:file.link,sha256:hash})
-        dialog('Slicer export saved',text(item.name),box('hint','PrusaSlicer output · byte for byte · saved in the private export folder. Not sent to a printer.'),mono('SHA-256 '+item.sha256))
+        const copy=project?window.exportProject:window.exportSlice
+        const item=await copy({link:file.link,sha256:hash})
+        dialog(project?'Slicer project saved':'Slicer export saved',text(item.name),box('hint',engine(file.target)+' output · byte for byte · saved in the private export folder. No printer connected.'),mono('SHA-256 '+item.sha256))
       } catch { dialog('Export unavailable','The slice is no longer available, or the private folder cannot be written.') }
     },{class:'primary'})
-    dialog('Save G-code for review?',text(d.name+' · Ender-3 · PrusaSlicer 2.9.2'),
+    dialog(project?'Save 3MF for review?':'Save G-code for review?',text(d.name+' · '+printer(file.target)+' · '+engine(file.target)),
+      project?box('hint','This slicer project can contain geometry, settings, metadata and toolpaths. Check its contents before sharing.'):null,
       el('p',{},'Save an unchanged copy of the local slicer output. Nothing is sent to a printer.'),
       box('hint','Analysis: '+d.job.state+' · '+d.job.issues.length+' findings. This is not print clearance. Verify the printer, material and settings separately.'),
       mono('SHA-256 '+hash),save)
@@ -195,11 +260,7 @@ export function prepare(main) {
   function askAbout(link) {
     const r=results.find(item=>item.link===link)
     if (!r) return notice('That result is no longer in the plate history.')
-    if (!same(plan,r.plan)) {
-      history=[...history.slice(-49),plan];future=[]
-      plan=r.plan;view=preview(model.mesh,plan);revision++
-      chat.changed('Restored '+r.name+'.')
-    }
+    if (r!==selected()) step(r.plan,'restore',r.target)
     go('prepare')
     chat.focus()
   }
@@ -225,35 +286,91 @@ export function prepare(main) {
         field('Uniform scale percent',plan.scale*100,1,1000,n=>apply({...plan,scale:n/100})),span('','%')),
         button('Save posed STL',exportModel,{class:'secondary saveStl'},glyph('export',16),'Save STL')))
   }
+  function profileDetails() {
+    if (!target) return dialog('Local slicing profile',text('Creality Ender-3 · PLA · 0.40 mm'),
+      el('p',{},'PrusaSlicer 2.9.2 uses three perimeters, grid infill and a fixed 0.20 mm first layer.'),
+      el('p',{},'Studio treats STL coordinates as millimetres, turns the model around X, Y and Z in order, centers it in XY and seats it at Z = 0.'),
+      el('p',{},'The 215 × 215 × 250 mm preparation envelope checks the part. Verify supports and clearance separately.'),
+      box('hint','Import profiles are separate. No printer is connected.'))
+    const peer=secondary()
+    dialog('Local slicing profile',
+      text(printer(target)+' · '+target.material+' · '+target.nozzleMm.toFixed(2)+' mm nozzle'),
+      ...[target,...(peer?[peer]:[])].map((t,i)=>box('stack',
+        text((peer?(i?'B · ':'A · '):'')+engine(t)),
+        span('hint','First layer '+t.firstLayerMm.toFixed(2)+' mm · layers '+
+          t.layers.join(', ')+' mm · infill '+t.fills.join(', ')+'% · '+
+          (t.supports?'supports optional':'supports unavailable')))),
+      target.buildMm?row('Printer build volume',mm3(target.buildMm)):null,
+      target.bedType?row('Plate',target.bedType):null,
+      row('Preparation envelope',mm3(target.envelopeMm)),
+      el('p',{},'The centered envelope checks the part only. Verify exclusions, supports and clearance in the exported job.'),
+      el('p',{},'Studio treats STL coordinates as millimetres, turns the model around X, Y and Z in order, centers it in XY and seats it at Z = 0.'),
+      el('p',{},peer?'Both external slicers receive the same posed STL and requested settings. Each uses its own printer and process profiles, which can also affect the result.':
+        'The selected slicer runs as a separate local process.'),
+      box('hint','Import profiles are separate. No printer is connected.'))
+  }
+  function targetPane() {
+    const details=button('View profile details',profileDetails,{class:'setupDetails'},'Profile details',glyph('down',13))
+    if (!target) return section('Print setup',
+      box('with-icon',glyph('printer'),text(printer())),box('with-icon',glyph('layers'),engine()),
+      row('Nozzle','0.40 mm'),box('with-icon',glyph('spool'),'PLA · 1.75 mm'),details)
+    const peer=secondary()
+    const changePrinter=value=>{
+      const available=targets.filter(t=>t.printer===value)
+      const next=available.find(t=>t.slicer===target.slicer) ?? available[0]
+      if (next.slicer!==target.slicer) notice(printer(next)+' uses '+engine(next)+'.')
+      step(plan,'target',next)
+    }
+    const field=(label,input)=>el('label',{class:'setupChoice targetChoice'},span('',label),input)
+    const printers=[...new Map(targets.map(t=>[t.printer,printer(t)]))]
+    const primary=targets.filter(t=>t.printer===target.printer)
+    const choices=ts=>ts.map(t=>[t.id,t.slicerName])
+    const issue=blocked(target) || (peer && blocked(peer))
+    return section('Print setup',
+      field('Printer · '+target.printer.toUpperCase(),select('Printer',target.printer,printers,changePrinter)),
+      field(peer?'Slicer A · single slice':'Slicer',select(peer?'Slicer A':'Slicer',target.id,choices(primary),id=>
+        step(plan,'target',primary.find(t=>t.id===id)))),
+      peer?field('Slicer B',select('Slicer B',peer.id,choices(alternatives()),id=>{
+        if (!busy()) {otherId=id;paint()}
+      })):null,
+      peer?button('Slice & compare',()=>run([target,peer]),{class:'pairStart secondary',disabled:!model||!!issue},
+        glyph('compare',16),'Slice & compare'):null,
+      span(issue?'caution':'muted',issue || (peer?'Same pose and settings':'One local slicer available')),
+      box('between profileSummary',span('',target.material+' · '+target.nozzleMm.toFixed(2)+' mm'),details))
+  }
   function pane() {
-    const group=(label,element)=>el('label',{class:'setupChoice'},span('',label),element)
+    function field(label,key,options,format) {
+      const values=options.includes(plan[key])?options:[...options,plan[key]]
+      const control=select(label,String(plan[key]),values.map(v=>[String(v),format(v)]),
+        value=>apply({...plan,[key]:values.find(v=>String(v)===value)}))
+      if (values!==options) {
+        control.lastChild.disabled=true
+        control.setAttribute('aria-invalid','true')
+      }
+      control.disabled=!model || values.length===1
+      return el('label',{class:'setupChoice'},span('',label),control)
+    }
     const setup=section('Slice settings',
-      group('Layer height',select('Layer height',String(plan.layer),layers.map(x=>[String(x),x.toFixed(2)+' mm']),v=>apply({...plan,layer:+v}))),
-      group('Infill',select('Infill',String(plan.infill),fills.map(n=>[String(n),n+'%']),v=>apply({...plan,infill:+v}))),
-      group('Supports',select('Supports',String(plan.support),[['false','Off'],['true','On']],v=>apply({...plan,support:v==='true'}))),
-      span('muted','First layer · 0.20 mm'))
+      field('Layer height','layer',target?.layers??layers,x=>x.toFixed(2)+' mm'),
+      field('Infill','infill',target?.fills??fills,n=>n+'%'),
+      field('Supports','support',target?.supports===false?[false]:[false,true],b=>b?'On':'Off'),
+      span('muted','First layer · '+(target?.firstLayerMm??.2).toFixed(2)+' mm'))
     setup.classList.add('slicingSetup')
-    for (const sel of setup.querySelectorAll('select')) sel.disabled=!model
     const object=section('Build plate',box('with-icon',glyph('layers'),'Plate 01'),
       model?button('Replace STL',chooseFile,{class:'partName',title:model.name},glyph('cube'),text(model.name),glyph('down',13)):
         button('Choose a model',chooseFile,{class:'partName'},glyph('plus'),'Add a model'),
       model?box('partInfo',text(mm3(view.size)),span('muted',(model.mesh.length/9).toLocaleString('en-US')+' triangles · STL'),
         span(view.inside?'approved':'caution',view.inside?'Within bounds':'Out of bounds'),
         view.base===0?span('caution','No flat bed contact'):null):span('muted','One STL · up to 8 MiB'))
-    const printer=section('Print setup',box('with-icon',glyph('printer'),text('Creality Ender-3')),
-      box('with-icon',glyph('layers'),'PrusaSlicer 2.9.2'),row('Nozzle','0.40 mm'),
-      box('with-icon',glyph('spool'), 'PLA · 1.75 mm'),
-      button('View profile details',()=>dialog('Local slicing profile',text('Creality Ender-3 · PLA · 0.40 mm'),
-        el('p',{},'PrusaSlicer 2.9.2 runs as a separate local process. This is a single-printer preset with three perimeters, grid infill and a fixed 0.20 mm first layer.'),
-        el('p',{},'STL has no units or verified paint. Geometry is read as millimetres. The origin is centred in XY and the model is seated at Z = 0. Axis angles are applied X, then Y, then Z.'),
-        el('p',{},'The 215 × 215 × 250 mm preparation envelope is a conservative part check, not a clearance test for every support. No mesh repair, strength or physical fit is guaranteed. Verify the slicer result.'),
-        box('hint','The other G-code profiles under Inspect are import profiles, not slicing presets. No printer is connected.')),
-        {class:'setupDetails'},'Profile details',glyph('down',13)))
+    const r=selected()
     const archive=section('Recent slices',...(results.length?results.map(entry=>
-      button('Restore '+entry.name,()=>apply(entry.plan),{class:'pastSlice','aria-pressed':entry===selected()},
-        box('stack',text(entry.name),span('',entry.facts.layerCount+' layers · '+compactTime(entry.facts.declaredSeconds))),glyph('prev',13))):
+      box('historyLine',button('Restore '+entry.name,()=>step(entry.plan,'restore',entry.target),
+        {class:'pastSlice','aria-pressed':entry===r},
+        box('stack',text(entry.name),entry.target?span('',printer(entry.target)):null,
+          span('',entry.facts.layerCount+' layers · '+compactTime(entry.facts.declaredSeconds)))),
+        r&&entry!==r?iconButton('compare','Compare current slice with '+entry.name,()=>inspectEntry(r,true,entry)):null)):
       [span('muted','Slices appear here as you work.')]))
-    return [object,printer,setup,archive]
+    return [object,targetPane(),setup,archive]
   }
   function initial() {
     const mark=box('wirePlate',...Array.from({length:6},()=>el('i')),glyph('plus',38))
@@ -282,12 +399,12 @@ export function prepare(main) {
           button('Fit view',()=>chart?.reset(),{},glyph('fit',16),'Fit')),
           box('toolbar prepTurns',...axes.map(a=>button('Rotate '+a+' by 90 degrees',()=>rotate(a,90),{class:a},a+'↻'))),
           box('plateStatus'))
-        chart?.set(view,plan,false)
+        chart?.set(view,plan,false,target?.envelopeMm)
         shown=model
       } else stage.append(initial())
     }
     if (model) {
-      chart?.set(view,plan)
+      chart?.set(view,plan,true,target?.envelopeMm)
       $('.plateStatus').replaceChildren(glyph('cube',15),span('',mm3(view.size)))
     }
     $('#rail').replaceChildren(...pane())
@@ -301,9 +418,9 @@ export function prepare(main) {
     sliceBtn.replaceChildren(glyph(r?'layers':model?'cut':'import'),r?'Inspect slice':model?'Slice plate':'Open STL')
     sliceBtn.setAttribute('aria-label',r?'Inspect slice':model?'Slice plate':'Import STL')
     sliceBtn.onclick=model?slice:chooseFile
-    sliceBtn.disabled=!!model&&(!view.inside||!capabilities.slice)
-    sliceBtn.title=!model?'Choose an STL':!view.inside?'Outside the preparation envelope':
-      !capabilities.slice?'Start with a verified local preset to enable slicing':r?'Reopen the matching slice':'Slice plate with PrusaSlicer'
+    lock()
+    sliceBtn.title=!model?'Choose an STL':blocked(target)||
+      (r?'Reopen the matching slice':'Slice plate with '+engine(target))
     if (r && results.length>1) $('.poseBar .eyebrow').replaceChildren(button('Compare slices',()=>go('compare'),{},glyph('compare'),'Compare slices'))
     $('footer').replaceChildren(glyph('branch',16),span('','Kessho · Studio'),span('divider'),
       text(!model?'LOCAL':r?'SLICED':'PREPARE'),span('',!model?'No printer connected':r?'Slicer estimate · '+compactTime(r.facts.declaredSeconds):'STL · millimetres assumed'),
@@ -334,9 +451,18 @@ export function prepare(main) {
     version:1,
     snapshot:()=>{
       const c=current()
-      return c?structuredClone({revision:c.revision,sourceSha256:c.sourceSha256,...c.facts}):null
+      if (!c) return null
+      const snapshot={revision:c.revision,sourceSha256:c.sourceSha256,...c.facts}
+      if (c.target) snapshot.target=c.target.id
+      if (c.comparison) {
+        const {a,b,samePose,sameSettings,delta}=c.comparison
+        const side=({target,plan,slice})=>({target:target?.id??'prusa-ender3',plan,slice})
+        snapshot.comparison={a:side(a),b:side(b),samePose,sameSettings,
+          bMinusA:{declaredSeconds:delta.declared_s,declaredMicrograms:delta.declared_micro_g}}
+      }
+      return structuredClone(snapshot)
     },
     propose:packet=>chat.external(structuredClone(packet))
   })})
-  return {active,busy,nav,mount,release,sliceBtn,openFile,go,askAbout,copyExport}
+  return {active,busy,lock,nav,mount,release,sliceBtn,openFile,go,askAbout,copyExport}
 }

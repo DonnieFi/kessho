@@ -1,7 +1,7 @@
 import { $, el, box, span, text, mono, glyph, button, iconButton, notice, dialog, letter, tool } from './dom.js'
 import { address, choose, current, home, layer, project, seek, valid, visibleLayer } from './projection.js'
 import { trail, reveal, clock } from './motion.js'
-import { profileFields, unpack, reasons, openExamples } from './imports.js'
+import { profileFields, unpack, reasons, importReason, openExamples } from './imports.js'
 import { rail, select, inspector, source, events, warnings, ledger, info } from './panels.js'
 import { mountScene, mountOutline } from './scene.js'
 import { timeline, moveCursor } from './timeline.js'
@@ -23,6 +23,7 @@ const s = {
   source: (i,n) => source(s,i,n), events: () => events(s),
   warnings: () => warnings(s), ledger: () => ledger(s), info: () => info(s),
   select: (i,type,item) => focus(i, d => choose(d,type,item)),
+  bridge: (i,m) => focus(i,d=>choose(d,'path',m),false,true),
   at: (i,line) => focus(i, d => address(d,line))
 }
 const doc = () => s.docs[s.active]
@@ -62,7 +63,7 @@ function resetModels(aligned) {
   s.paired = false
   for (const d of s.docs) {
     Object.assign(d, { mode: 'solid', pick: null, focus: null, camera: home(), feature: '', tool: null,
-      scope: d.paths.some(p => p.group === 'part' && p.fresh) ? 'part' : 'plate' })
+      scope: d.paths.some(p => p.group === 'part' && p.trace) ? 'part' : 'plate' })
   }
 }
 
@@ -202,7 +203,7 @@ function scrub(index, keepRange = false) {
   refresh(keepRange)
 }
 
-function focus(i, fn, fromViewport = false) {
+function focus(i, fn, fromViewport = false, keepIndependentPeer = false) {
   stop()
   const change = i !== s.active
   s.active = i
@@ -214,7 +215,7 @@ function focus(i, fn, fromViewport = false) {
   }
   if (s.mode === 'compare') {
     if (d.pick?.type === 'selection') linkEvent(s,i,current(d))
-    else clearPeer(i)
+    else if (!keepIndependentPeer || s.paired) clearPeer(i)
     if (d.scope !== 'part') s.aligned = false
     syncCamera(i)
     refresh()
@@ -222,11 +223,12 @@ function focus(i, fn, fromViewport = false) {
   else refresh()
 }
 
+const profileFor=f=>f.target?{printer:f.target.printer,slicer:f.target.slicer}:f.profile || {}
 function settings() {
   if (s.busy) return
   const labels = s.docs.map((d,i) => el('input', { type: 'text', maxLength: 64, value: d.name,
     'aria-label': 'Label ' + letter(i) }))
-  const profiles = labels.map((node,i) => profileFields(i, node, s.inputs[i].profile))
+  const profiles = labels.map((node,i) => profileFields(i, node, profileFor(s.inputs[i]),!!s.inputs[i].target))
   const rate = el('input', { type: 'text', value: s.rate, placeholder: 'No price assumed',
     inputMode: 'decimal', 'aria-label': 'CAD per kg for T0 and T1', maxLength: 10 })
   const tower = select('Tower policy', s.tower, [
@@ -256,6 +258,7 @@ async function analyze(items, tower = s.tower, rate = s.rate, active = s.active,
   if (s.busy) return false
   stop()
   s.busy = true
+  studio?.lock()
   s.token = null
   document.body.classList.add('busy')
   $('#save').disabled = true
@@ -263,17 +266,21 @@ async function analyze(items, tower = s.tower, rate = s.rate, active = s.active,
     const library = items.every(f => !f.bytes && Number.isInteger(f.example))
     const result = library ? await window.loadExamples({ ids: items.map(f => f.example), rate }) :
       await window.readPlan({ inputs: items.map(f => f.bytes.toBase64()), tower, rate,
-        profiles: items.map(f => f.profile || {}), links: items.map(f=>f.link ?? null) })
+        profiles: items.map(profileFor), links: items.map(f=>f.link ?? null) })
     const report = await unpack(result, items)
     const docs = report.jobs.map((job,i) => project(job, items[i]))
     // Studio is transactional: an unsupported locally generated candidate is
     // not a new job or receipt. Plain G-code imports retain their diagnostics,
     // including an invalid side next to a valid one, as before.
     if (items.length && items.every(f=>f.link && !f.profile)) {
-      const rejected=docs.find(d=>!valid(d) || !d.job.layers.length || !d.paths.some(p=>p.fresh))
+      if (docs.length!==items.length || items.some((f,i)=>f.sha256!==docs[i].job.sha256)) {
+        notice('Slice identity mismatch. Try again.')
+        return false
+      }
+      const rejected=docs.find(d=>!valid(d) || !d.job.layers.length || !d.paths.some(p=>p.trace))
       if (rejected) {
         const why=rejected.job.issues.map(i=>reasons[i.code]).find(Boolean)
-        notice(why || 'This slice has no resolved deposition paths. Check the mesh and analysis limits.')
+        notice(why || 'This slice has no supported preview paths. Check the mesh and analysis limits.')
         return false
       }
     }
@@ -288,6 +295,7 @@ async function analyze(items, tower = s.tower, rate = s.rate, active = s.active,
     notice('Analysis failed. Check the native build and limits, then import again.')
   } finally {
     s.busy = false
+    studio?.lock()
     document.body.classList.remove('busy')
     render()
   }
@@ -402,7 +410,7 @@ function footer() {
   const state = d ? d.sample ? 'SYNTHETIC' : d.job.state.toUpperCase() : 'OFFLINE'
   $('footer').replaceChildren(glyph('branch', 16), span('', studio?'Kessho · Studio':'Kessho 0.1'), span('divider'),
     text(state), d?.sample ? 'Example only · never print' : 'Written plan · no printer connected',
-    d && valid(d) ? button('Review findings', s.warnings, {}, d.job.issues.length + ' issues') : '',
+    d && valid(d) ? button('Review findings', s.warnings, {}, d.job.issues.length + (d.job.suppressed?'+':'') + ' issues') : '',
     span('grow'), button('Keyboard shortcuts', help, {}, 'Shortcuts  ?'),
     mono((d ? letter(s.active) + ' / ' : '') + s.mode.toUpperCase() + ' / mm'))
 }
@@ -453,8 +461,9 @@ function filter() {
   const logical = select('Tool filter', d.tool ?? '', [['','All tools'], ...d.job.tools.map(t => [t.id,tool(t.id)])], () => {})
   const extra = el('input', { type: 'checkbox', checked: d.nonDeposit, 'aria-label': 'Other motion' })
   dialog('Path visibility', el('label', {}, 'Feature · current region', feature),
-    el('label', {}, 'Logical tool', logical), el('label', { class: 'with-icon' }, extra, 'Show motion with no known advance'),
-    box('hint', 'Blue marks resolved segments without a known positive advance. Missing endpoints are never bridged. The ledger and source remain unfiltered.'),
+    el('label', {}, 'Logical tool', logical), el('label', { class: 'with-icon' }, extra, 'Show other motion'),
+    box('hint', d.positive?'The default view traces positive E commands in marked layers. Deposition is unknown. Blue shows other resolved motion.':
+      'Blue marks resolved segments without a known positive advance. Missing endpoints are never bridged. The ledger and source remain unfiltered.'),
     button('Apply filter', () => {
       delete d.run
       Object.assign(d, { feature: feature.value, tool: logical.value ? +logical.value : null, nonDeposit: extra.checked })
@@ -471,7 +480,7 @@ function blank(d) {
     const bytes = Uint8Array.fromBase64(await window.workedExample())
     await analyze([{ name: 'Worked trace', bytes, sample: true }])
   }
-  const reason = !intro && reasons[d.job.issues.at(-1)?.code]
+  const reason = !intro && importReason(d.job)
   return box('empty-state', box('isometric', glyph(intro ? 'cube' : 'warning', 92)),
     box('eyebrow', intro ? 'Local workspace' : 'Not a supported plan'),
     el('h1', {}, intro ? 'Inspect a toolpath' : 'Cannot inspect ' + letter(s.active)),
@@ -579,7 +588,9 @@ function refresh(keepRange = false, local = false) {
     const link=s.inputs[s.active]?.link
     if (link && studio && valid(d)) $('#rail').prepend(box('sliceActions',
       button('Ask about this slice',()=>studio.askAbout(link),{class:'askSlice'},glyph('spark',15),'Ask'),
-      button('Save G-code',studio.copyExport,{disabled:!s.token},glyph('export',15),'Save G-code')))
+      button('Save G-code',()=>studio.copyExport(),{disabled:!s.token},glyph('export',15),'Save G-code'),
+      s.inputs[s.active].projectSha256?button('Save 3MF',()=>studio.copyExport(true),{disabled:!s.token},
+        glyph('export',15),'Save 3MF'):null))
   }
   const transport = $('#transport')
   if (s.mode === 'compare') {

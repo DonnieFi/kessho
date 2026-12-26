@@ -7,7 +7,9 @@ const conditional = [
   'M6211 A1 T0 L200', 'T0', ';Z:0.2', ';LAYER:1', ';TYPE:Outer wall',
   'G1 X5 Z0.2 E1 F1200', ';Z:0.4', ';LAYER:2', 'SET_CONDITION A=WIPE_TOWER',
   'M6211 T1 L50', 'T1', ';TYPE:Prime tower', 'G1 Y4 Z0.4 E2',
-  'SET_CONDITION_END A=WIPE_TOWER'
+  'SET_CONDITION_END A=WIPE_TOWER',
+  // Time declarations cannot turn unresolved selections into single-tool jobs.
+  '; estimated printing time (normal mode) = 4m 12s'
 ].join('\n')
 const file = text => ({ name: 'test.gcode', mimeType: 'text/plain', buffer: Buffer.from(text) })
 

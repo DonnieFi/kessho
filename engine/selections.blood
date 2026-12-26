@@ -113,7 +113,7 @@ pub fn selection(code: str, args: str, line: u64, mut s: State, mut job: Job) {
         forget_tool(mut s, mut job)
         return
     }
-    if (canvas && (s.cura || s.prusa)) || (s.single && v.target != 0) ||
+    if (canvas && (s.cura || s.prusa || s.p1s)) || (s.single && v.target != 0) ||
         (s.griffin && v.target > 1) {
         issue(mut job, line, "profile-tool-conflict", code, "tool, requests, changes, material")
         opaque(mut s, mut job)

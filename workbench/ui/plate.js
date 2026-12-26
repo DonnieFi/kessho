@@ -39,10 +39,11 @@ function drawing(vertices) {
 function makeFloor() {
   const material=new T.ShaderMaterial({
     transparent:true,depthWrite:false,side:T.DoubleSide,
-    uniforms:{ stepMM:{value:5}, foot:{value:new T.Vector2(24,24)}, shadow:{value:.85} },
+    uniforms:{ stepMM:{value:5}, foot:{value:new T.Vector2(24,24)}, shadow:{value:.85},
+      halfBed:{value:new T.Vector2()} },
     vertexShader:'varying vec2 p; void main(){ p=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
     fragmentShader:[
-      'varying vec2 p; uniform float stepMM,shadow; uniform vec2 foot;',
+      'varying vec2 p; uniform float stepMM,shadow; uniform vec2 foot,halfBed;',
       'float lines(vec2 uv){',
       ' vec2 d=abs(fract(uv-.5)-.5)/max(fwidth(uv),vec2(.0001));',
       ' return 1.-min(min(d.x,d.y),1.); }',
@@ -50,9 +51,10 @@ function makeFloor() {
       ' float r=length(p/foot);',
       ' float shade=(1.-smoothstep(.72,1.31,r))*.55 + .3*(1.-smoothstep(0.,1.82,r));',
       ' float grid=.075*lines(p/stepMM)+.091*lines(p/(stepMM*5.));',
-      ' float edge=max(abs(p.x),abs(p.y));',
-      ' grid+=.55*(1.-smoothstep(.16,.37,abs(edge-107.5)));',
-      ' grid*=1.-smoothstep(107.5,108.,edge);',
+      ' vec2 dist=abs(p)-halfBed;',
+      ' float edge=max(dist.x,dist.y);',
+      ' grid+=.55*(1.-smoothstep(.16,.37,abs(edge)));',
+      ' grid*=1.-smoothstep(0.,.5,edge);',
       ' float a=shade*shadow;',
       ' gl_FragColor=vec4(mix(vec3(.51,.62,.74),vec3(.008,.014,.025),a/(a+grid+.001)),clamp(grid+a,0.,.98));',
       '}'
@@ -179,8 +181,9 @@ export function plate(host) {
     renderer.setSize(w,h,false)
     request()
   }
-  function set(view,p,sameModel=true) {
-    if (view===current) { request(); return }
+  function set(view,p,sameModel=true,envelope=[215,215,250]) {
+    floor.material.uniforms.halfBed.value.set(envelope[0]/2,envelope[1]/2)
+    if (view.vertices===current?.vertices) { request(); return }
     const previous=plan
     const relative=previous&&sameModel?rotation(previous).multiply(rotation(p).invert()):id
     const animated=previous&&sameModel&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&

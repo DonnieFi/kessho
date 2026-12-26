@@ -62,19 +62,28 @@ node workbench/host.mjs --studio --vortex --preset .local/ender3.ini
 
 ## Slicer support
 
-**PrusaSlicer generates the toolpaths. Blood explains them.** Kessho runs the installed PrusaSlicer executable in an isolated process. The [native Blood engine](engine) parses and compares the resulting files. Python prepares the demo and profile; it does not slice the model. There is no native Blood slicer in this version.
+**Compare two slicers on one part.** After the [desktop setup](docs/setup.md), install the optional engines once and launch Studio.
+
+```sh
+tools/install-slicers --download
+tools/studio
+```
+
+Open an STL, choose **Centauri Carbon 2** or **Bambu Lab P1S**, then **Slice & compare**. Both external programs receive the same posed mesh, layer height, infill and supports choice. Studio opens the two exports side by side. Select **Overlay layer paths** to see where the toolpaths diverge at the same height. Use **Compare slicer settings** to see which profile defaults differed. The [walkthrough and results](docs/slicer-comparison.md) show what changed on Vortex 42.
 
 | Slicer | Tested G-code imports | Slice an STL inside Kessho |
 | :--- | :--- | :--- |
-| PrusaSlicer 2.9.2 | Ender-3, Neptune 3, Ultimaker S7 | Ender-3 · PLA · 0.4 mm only |
-| ElegooSlicer 1.5.3.5 | Centauri Carbon 2 Combo with CANVAS | Import only |
+| ElegooSlicer 1.5.3.5 | Centauri Carbon 2, including the CANVAS reference pair | Centauri Carbon 2 |
+| OrcaSlicer 2.5.4 | Centauri Carbon 2, Bambu Lab P1S | Centauri Carbon 2, Bambu Lab P1S |
+| Bambu Studio 02.09.02.65 | Bambu Lab P1S | Bambu Lab P1S |
+| PrusaSlicer 2.9.2 | Ender-3 including ENDER3BLTOUCH, Neptune 3, Ultimaker S7 | Ender-3 with the reviewed preset |
 | Cura 5.0.0 | Ender-3, Ultimaker S5 | Import only |
 
-These are specific offline tests, not blanket printer support. You can compare exports from different slicers. A **partial** result preserves usable evidence and flags unsupported commands, incomplete paths or quantities that cannot be compared. [Profile details](engine/README.md#import-profiles) · [Receipt format](docs/receipt.md)
+Studio slicing uses one PLA filament and a 0.4 mm nozzle. Kessho runs external slicers in isolation. The [native Blood engine](engine) reads their unchanged G-code. You can also import two existing plain exports without installing any slicers. A **partial** result flags unsupported commands, incomplete paths or unknown quantities. P1S previews trace positive E commands where geometry is known. AMS history, fresh material and cost stay unresolved. [Profile details](engine/README.md#import-profiles) · [Receipt format](docs/receipt.md)
 
 ### Local assistant and agents
 
-**Offline tools** handle measurements and edit previews without a language model. Add `--local-ai` to use an existing local Ollama instance with `qwen3.5:9b`. Kessho calculates dimensions from the mesh and waits for approval before changing it. The optional [MCP interface](workbench/README.md#ask-kessho-and-external-agents) lets an agent inspect one model and propose edits, not apply them or run a printer.
+**Offline tools** handle measurements, comparisons and edit previews without a language model. Add `--local-ai` to use an existing local Ollama instance with `qwen3.5:9b` for other questions. The optional [stdio MCP interface](workbench/README.md#ask-kessho-and-external-agents) lets Codex or another compatible client inspect one STL and propose edits, or read a summary of two selected exports. All edits need review in Studio. The agent has no slice, save or print tool.
 
 ### Explore the evidence
 
