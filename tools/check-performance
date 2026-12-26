@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tests="$(dirname "$0")/../tests"
+python3 -B "$tests/test_performance.py" -q
+exec python3 -B "$tests/performance.py" "$@"

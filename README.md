@@ -32,7 +32,7 @@ Those six minutes are a prediction, not a stopwatch reading. Kessho keeps slicer
 
 ## Run locally
 
-**Experimental source preview.** Tested on Debian 13, Linux x86-64-v3. You’ll need Clang 16+, C development tools, Python 3.11+, Node.js 24.4+, npm, curl, Git and Google Chrome with its sandbox enabled. [Setup and troubleshooting →](docs/setup.md)
+**Experimental source preview.** Tested on Debian 13, Linux x86-64-v3. You’ll need Clang 16+, C development tools, Python 3.11+, Node.js 24.4+, npm, curl, Git and a sandboxed Google Chrome or Chromium browser. [Setup and troubleshooting →](docs/setup.md)
 
 ```sh
 git clone https://github.com/DonnieFi/kessho.git

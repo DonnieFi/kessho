@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { session } from '../bridge.mjs'
-import { project, markerAt, address, choose, matches, linesFor } from '../ui/projection.js'
+import { project, seek, markerAt, address, choose, matches, linesFor } from '../ui/projection.js'
 
 const example = await readFile(new URL('../../engine/testdata/worked.txt', import.meta.url))
 
@@ -41,5 +41,22 @@ test('a missing endpoint never draws a fabricated connection; repeated marker sp
   assert.equal(markerAt(d.job.layers, 5), 1)
   choose(d, 'selection', d.job.selections[0])
   assert.equal(d.index, -1)
+  assert.equal(d.focus.m.line, 6)
+})
+
+test('seek keeps repeated layer IDs separate and reapplies active filters', async () => {
+  const d = await trace(Buffer.from([
+    'T0', 'M83', 'G92 X0 Y0 Z0 E0', ';LAYER:1', ';TYPE:Outer wall', 'G1 X1 E1 F600',
+    ';LAYER:1', ';TYPE:Inner wall', 'G1 X2 E1'
+  ].join('\n')))
+  seek(d, 0)
+  assert.equal(d.focus.m.line, 6)
+  seek(d, 1)
+  assert.equal(d.focus.m.line, 9)
+  d.feature = 'Outer wall'
+  seek(d, 1)
+  assert.equal(d.focus, null)
+  assert.equal(d.pick.item.line, 7)
+  seek(d, 0)
   assert.equal(d.focus.m.line, 6)
 })

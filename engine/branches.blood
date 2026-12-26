@@ -35,7 +35,7 @@ pub fn resolve_tower(policy: TowerPolicy, mut job: Job) -> Action {
 
 priv fn predicate(label: str, b: str, tower: Action) -> Action {
     if label == "WIPE_TOWER" && b.is_empty() { return tower }
-    if label == "MACHINE_MODEL" && b.len() == 1 {
+    if label == "MACHINE_MODEL" && b.len() == 1 && b.byte(0) >= 'A' && b.byte(0) <= 'Z' {
         return if b == "C" { .Include } else { .Skip }
     }
     .Unknown

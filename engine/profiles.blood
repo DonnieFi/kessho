@@ -39,15 +39,27 @@ priv fn machine(v: str) -> view str {
     }
 }
 
+priv fn ultimaker_family(f: Fact) -> bool {
+    (f.key == "printer_model" || f.key == "printer_settings_id") &&
+        (f.value == "ULTIMAKERSline" || f.value == "Ultimaker S5/S7")
+}
+
 priv fn bind_printer(choice: ImportChoice, legacy: bool, mut job: Job) -> str {
     let value = ""
     let line: u64 = 0
+    let ultimaker_line: u64 = 0
     for f in job.facts {
         if f.key != "printer_model" && f.key != "target_machine" &&
            f.key != "printer_hint" && f.key != "printer_settings_id" { continue }
+        // A shared family constrains the binding even though it cannot
+        // identify a specific member without a target or explicit choice.
+        if ultimaker_family(f) {
+            ultimaker_line = f.line
+            continue
+        }
         let id = machine(f.value)
         if id.is_empty() {
-            if f.key == "printer_settings_id" || f.value == "ULTIMAKERSline" { continue }
+            if f.key == "printer_settings_id" { continue }
             invalid(mut job, f.line, "unsupported-printer")
             return ""
         }
@@ -62,6 +74,10 @@ priv fn bind_printer(choice: ImportChoice, legacy: bool, mut job: Job) -> str {
     if value.is_empty() && choice.printer != "auto" { value = choice.printer.clone() }
     if value.is_empty() {
         invalid(mut job, 0, "choose-printer")
+        return ""
+    }
+    if ultimaker_line > 0 && value != "s5" && value != "s7" {
+        invalid(mut job, ultimaker_line, "printer-conflict")
         return ""
     }
     // Keep sealed CC2 facts stable, but expose any manual assumption.
@@ -130,8 +146,8 @@ pub fn qualify(choice: ImportChoice, mut job: Job, mut state: State) {
             let target = machine(f.value)
             if f.key == "export_flavor" || f.key == "target_machine" || f.key == "printer_hint" ||
                 (f.key == "gcode_flavor" && config != "klipper") ||
-                ((f.key == "printer_model" || f.key == "printer_settings_id") &&
-                 ((!target.is_empty() && target != "cc2") || f.value == "ULTIMAKERSline")) {
+                ultimaker_family(f) || ((f.key == "printer_model" || f.key == "printer_settings_id") &&
+                 !target.is_empty() && target != "cc2") {
                 let source = f.line
                 invalid(mut job,source,"missing-slicer")
                 return

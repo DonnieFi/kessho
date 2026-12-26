@@ -3,6 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test -x build/kessho
 echo '7607354f1c7c3affaa83d5efbc70b35528d5f4a9d2976f5537c21a5ffc9caa90  .local/render/inter.woff2' | sha256sum -c -
-google-chrome --version
+if [[ -n ${KESSHO_CHROMIUM_EXECUTABLE:-} && $KESSHO_CHROMIUM_EXECUTABLE != /* ]]; then
+  echo 'KESSHO_CHROMIUM_EXECUTABLE must be an absolute path.' >&2
+  exit 1
+fi
+"${KESSHO_CHROMIUM_EXECUTABLE:-google-chrome}" --version
 node --version
-node --test workbench/test/*.test.mjs
+node --test --test-concurrency=3 workbench/test/*.test.mjs

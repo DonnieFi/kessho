@@ -95,7 +95,7 @@ and an enabled prime tower select the **tower-inclusive written plan**. This
 is an assumption, not a runtime probe. Otherwise WIPE_TOWER is unresolved,
 unless the caller explicitly requests a scenario. Every included path keeps a
 branch/feature source. For the frozen CC2 firmware source, MACHINE_MODEL B=C
-is true and a different one-letter model is false. Other predicates are unknown.
+is true and a different single uppercase ASCII letter is false. Other predicates are unknown.
 Track nesting structurally, not as a claim about the device's skip flag.
 
 No branch can supply its own profile evidence, even when explicitly included.

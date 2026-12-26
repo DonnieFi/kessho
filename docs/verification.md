@@ -3,10 +3,10 @@
 ## Studio source preview
 
 From a [clean setup](setup.md), run `tools/check` and `tools/check-workbench`.
-The Linux reference run passed 89 native tests, 11,110 selection/condition
+The original Studio reference run passed 89 native tests, 11,110 selection/condition
 traces, and both Tear properties. With the [local preset](setup.md#reproduce-the-vortex-demo)
 all 56 workbench tests ran; three slicer tests skip when it is absent.
-The [hosted CI example](ci/blood.yml) is inactive. These are checks of plans, not physical prints.
+The [hosted CI example](ci/blood.yml) requires opt-in for PR runs. These are checks of plans, not physical prints.
 
 The two reference exports from ElegooSlicer and five Cura / PrusaSlicer
 controls all produced **partial** receipts. The independent comparison
@@ -14,6 +14,31 @@ checked the original file identities, layer and feature attribution,
 declared versus derived quantities, and unknowns. The S7 input has an
 unresolved tool origin, so the UI cannot present a complete total.
 The reference jobs are not part of the distribution.
+
+### Studio 0.1.0 preview 1
+
+The follow-up run passed 95 native tests, three properties over 128 seeds
+each, the 11,110 traces and both Tear properties. The default browser run
+passed 60 tests. The three tests that require the pinned PrusaSlicer preset
+passed separately on Debian 13. The two Vortex 42 plans reproduced 46 and
+61 layers and a 391-second difference in slicer estimates. The CC2 pair
+reproduced its original replay digest. The CLI and viewer exported identical
+priced JSON and the independent ledger matched both jobs.
+
+For the 99,000-move [synthetic input](../tests/benchmark.py), median time
+from launching the CLI through JSON output fell from 114.0 to 94.6 ms
+against `3f9e836`. Each build ran once to warm up and 12 times on the same
+logical CPU, alternating order. Output bytes matched. On a Radeon 780M,
+48 layer changes after warm-up in a 98,304-move scene created zero WebGL
+buffers, down from 288. The calls uploaded 1,880 bytes instead of 2,327,000.
+Across three paired runs, median time through pixel readback remained about
+33 ms. The [scrubbing test](../workbench/test/scrubbing.test.mjs) checks
+buffer reuse and source selection.
+
+One small SwiftShader run reached a 65 ms p95, above the local relative
+limit of 55.6 ms and within the 150 ms absolute budget. Three repeats
+passed with the original limits. See [timing methodology](view-budget.md)
+for what these synthetic checks measure.
 
 The sections below retain the development experiments and their original
 scope, not a claim that every checkout will reproduce the timings.
@@ -216,8 +241,9 @@ tools/check-proof "$PAIR" "$ORACLE" "$OCTOPRINT_REFERENCE" "$NEW_PRIVATE_DIR"
 - The directory contains the two priced receipts, screenshots and browser
   evidence in `ui/`, negative-control output, binary/input identities, raw
   native samples in `native-bench.json`, and GUI samples in `view-bench.jsonl`.
-  Keep it private. Review [the performance budgets](view-budget.md) separately:
-  elapsed time and RSS are observations, not deterministic pass criteria.
+  Keep it private. The proof runs `tools/check-performance --verify "$out"`
+  against these samples to enforce [the performance budgets](view-budget.md).
+  Repeat on an idle machine to investigate a missed timing or memory limit.
   The suite's small synthetic checks remain runnable without private evidence.
 
 This is an internal review of written plans. The real-pair files,

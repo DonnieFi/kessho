@@ -72,9 +72,19 @@ pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: I
         }
         if state.action == .Skip { continue }
         if !args.is_empty() || !tool_word(code) { unconfirmed(mut state, mut job) }
-        if !ambiguous(code, body) && auxiliary_export(code,args,state) {
+        // The complete axis grammar excludes mixed opcodes, checksums and
+        // expressions. Rejects still go through the full diagnostic path.
+        if state.action == .Include && state.mm && (code == "G0" || code == "G1") &&
+            !args.is_empty() {
+            if axes(args) is .Some(p) {
+                linear(p, line, mut state, mut job)
+                continue
+            }
+        }
+        let suspect = ambiguous(code, body)
+        if !suspect && auxiliary_export(code,args,state) {
             continue
-        } else if ambiguous(code, body) || mixed_record(code, args) {
+        } else if suspect || mixed_record(code, args) {
             issue(mut job, line, "ambiguous-record", code, "state")
             opaque(mut state, mut job)
         } else if state.action == .Unknown {

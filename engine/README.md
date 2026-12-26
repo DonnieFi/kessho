@@ -50,12 +50,14 @@ build/kessho --json --slicer-a cura --printer-a ender3 \
 
 Single-tool profiles assume T0, not an observed tool change. G90/G91 also
 set E mode for those Marlin profiles. Cura layer zero is displayed as layer
-one; Z uses the first resolved advancing move, not a travel hop. PrusaSlicer
+one. Z uses the first resolved, nonstationary advancing segment. A stationary
+prime still contributes material without supplying layer height. PrusaSlicer
 uses LAYER_CHANGE; a startup layer comment is not another printed layer.
 The pinned Prusa version also accepts a bounded platform label such as
 `2.9.2+linux-x64-GTK3`, not a different patch or prerelease. The S5/S7
 preset emits both a Griffin header with an S7 target and a Marlin config.
-Their combination is intentional: do not infer S7 from the preset name.
+The shared Ultimaker family constrains both automatic and manual bindings.
+The preset name alone cannot distinguish S5 from S7.
 Prusa overhang perimeters count as part, Cura support interfaces as support.
 Machine limits including M204 retract acceleration are not extrusion.
 A raw CuraEngine 5 export can retain inverted placeholder bounds. When
@@ -97,6 +99,15 @@ one bounded stream for hashing, validity and the late profile footer. Reject
 binary/control data, oversized records and invalid UTF-8. No container,
 checksum dialect, packed command or expression evaluation. See
 [verification](../docs/verification.md) for independent coverage.
+
+### Uncertain state
+
+When a selection may have changed tools, a subsequent G92 can rebase either
+channel. A known E origin survives only if the reset leaves it unchanged.
+Recovery debt survives a coordinate reset. An explicit selection followed by
+a fresh reset can anchor later absolute deltas. For CC2 machine conditions
+the supported model code is one uppercase letter. Unrecognized predicates
+remain unresolved.
 
 ### Compare
 
