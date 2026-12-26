@@ -3,7 +3,9 @@
 A report has `schema: kessho/1` and one or two ordered jobs. Legacy
 ElegooSlicer CC2 jobs and unqualified traces use `rules: cc2/1`.
 OrcaSlicer (including CC2), Bambu Studio, Cura, PrusaSlicer and rejected
-inputs select `rules: exports/1` for the report. Check [per-job profiles](../engine/README.md#import-profiles).
+inputs select `rules: exports/1` unless either job has a resolved arc.
+Those reports require `rules: exports/2` for both sides. Reject unsupported
+rules before drawing or comparing paths. Check [per-job profiles](../engine/README.md#import-profiles).
 Reject an unfamiliar major schema. Ignore extra fields within v1; a changed
 accounting rule requires a new rules ID and reviewed replay. Don't compare
 across rules or reuse a path selection if its job digest changed. JSON order
@@ -25,7 +27,9 @@ CC2 default modes are absolute XYZ, absolute E, mm. An E origin must be
 established for absolute deltas. Movement events preserve source, layer,
 nearest condition's opening line, tool, role and object provenance. A null
 endpoint is **not** the origin: don't draw across gaps. Bound geometry to
-100,000 linear records per file. A branch references its parent's opening
+250,000 motion records per file. A further move invalidates that job.
+The receipt retains its input identity and fatal line but omits the
+truncated move list. A branch references its parent's opening
 line, closing line and outcome. Unknown alternatives are not two executed
 paths. Zero layer denotes preamble/no layer; Z refers to a marker, not a
 travel hop. A selection event links a confirmation back to its request via
@@ -60,6 +64,42 @@ Never print it. The projection lists selected fields, not a second wire format.
   no L at all. L22 adds 2 mm to T1's prime tower, giving 3.25 mm total
   advance, not 203.25. Neither a price nor wall time nor measured consumption
   can be inferred. This is not a real badge or an estimate of savings.
+
+## P1S curves and commanded E
+
+A resolved G2 or G3 is **one** entry in `moves`. Its optional `arc` field
+gives the XY centre offset from `from_nm` as `i_nm` and `j_nm`.
+`sweep_rad` is negative for clockwise G2 and positive for counterclockwise
+G3, viewed from +Z. Timing uses the start radius times the absolute sweep,
+with the modal feed and one stop in the rest model. No chord is timed.
+
+Only the pinned P1S profiles qualify. The reader requires explicit G17,
+millimetres, known XYZ, absolute XY with zero offsets, relative E, no
+branch frame and exactly X Y I J E in order with positive E. G90.1,
+ambiguous numbered or checksummed records and unqualified G90/G91
+variants disqualify later curves, even after G17. Rejected planar
+arcs retain known G92 offsets. The XY and IJ grid is 1 µm. Both radii
+must be at least 2.829 µm and agree within 2.829 µm and 1% of each radius.
+Coincident bearings, full circles, helical hops, extra words, start radius
+or arc length over 1,024 mm, and unsupported forms leave gaps.
+
+`pieces` is the display subdivision count. Each step spans at most 0.25 rad
+and limits nominal circular sagitta to 0.01 mm. Studio interpolates the
+accepted radial discrepancy and pins the commanded endpoints. A curve
+that would exceed 40,000 display pieces across the job is omitted in full.
+Each piece retains the same source ID. Count the E term once.
+
+When supported E commands occur in marked layers, P1S jobs and the
+relevant layer occurrences carry `marked_e`. Within the inclusive
+`first`–`last` source span, sum resolved `e_nm` on movements with nonzero
+layer by sign. `positive_nm` includes `arc_positive_nm` from `arc_count`
+curves. `first_arc` cites the first such command (zero if absent).
+`negative_magnitude_nm` is the magnitude of negative terms.
+Standalone primes and terms with missing geometry qualify. A final
+layer can include commands from the end routine. Unresolved
+branches and omitted moves do not. Missing subtotals mean no supported
+terms. Keep slicer declarations separate. Neither positive E nor the
+signed balance establishes fresh filament, recovery, mass, waste or cost.
 
 ## CC2 modal subset
 

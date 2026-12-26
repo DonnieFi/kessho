@@ -37,6 +37,52 @@ It checks replay bytes, source hashes, counts, distance and advances.
 The [gate](../tests/performance.py) recomputes throughput, peak RSS and
 frame statistics from raw observations. Limits are inclusive.
 
+## Larger jobs in Studio
+
+Run these separately from the six fixed regression cases. Both use only
+generated inputs. Set `KESSHO_CHROMIUM_EXECUTABLE` to an absolute path
+when using Chromium.
+
+```sh
+python3 -B tests/benchmark.py --large
+python3 -B tests/view_budget.py --large
+```
+
+The native profile exercises exactly 250,000 moves. The Studio profile
+imports 245,760 drawable moves across 960 layers with inert comments to
+cross both 8 MiB and 250,000 lines. Check the full-detail restore time
+as well as first view. Studio samples during motion, then restores the
+full model when idle. The browser profile verifies the selected source
+line, source text and digest in WebGL and text modes. The separate
+[paired test](../workbench/test/large.test.mjs) exercises two full
+250,000-record receipts with sparse geometry.
+
+One Linux run on a Ryzen 7 PRO 8840HS with Node 26.13.1, Chromium
+159.0.8154.112 and ANGLE SwiftShader measured the following.
+
+| Profile | Throughput or latency | Peak RSS |
+| --- | --- | --- |
+| Native 250,000 | 14.70 MiB/s median across five runs | 129,580 KiB |
+| Studio WebGL | 3.39 s to first view, 3.02 s to restore after pick | 2,088,644 KiB sampled |
+| Studio text | 3.10 s to first view | 2,049,484 KiB sampled |
+
+The 8,963,383-byte WebGL case drew 1,200 strands during orbit. Median
+and p95 frame times were 33.35 and 37.10 ms. Picking line 124,550 took
+94 ms and jumping to line 250,629 took 60 ms. These are observations on
+one synthetic plate. They do not set new limits for the fixed gate.
+
+### Larger slicer exports
+
+For a real-file check, lay [Vortex 42](setup.md#reproduce-the-vortex-demo)
+flat, scale it uniformly to 160% and request 0.15 mm layers, 20% infill
+and supports. All four [local targets](slicer-comparison.md) received the
+same 67.2 × 67.2 × 14.72 mm pose. In one run the CC2 exports contained
+171,406 and 171,657 moves. The P1S exports contained 172,977 and 162,182.
+The previous reader rejected all four at its move limit. Studio opened
+both pairs, reached the final layer on side B and selected the matching
+source instruction and file digest. All four exports had 98 layers and
+partial analysis. Slicer reruns can change the exact counts.
+
 ## Comparing revisions
 
 For a local comparison, measure a known-good build in a new directory.

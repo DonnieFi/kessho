@@ -8,17 +8,20 @@ function uniqueLayers(doc) {
     const z=layer.z_nm
     if (z==null) return
     if (result.has(z)) {result.set(z,null);return}
-    const paths=(doc.byLayer.get(index)??[]).filter(p=>p.trace && ['part','support'].includes(p.group) &&
+    const paths=(doc.byLayer.get(index)??[]).filter(p=>!p.piece && p.trace && ['part','support'].includes(p.group) &&
       p.m.from_nm.z===z && p.m.to_nm.z===z)
     result.set(z,{layer,index,paths})
   })
   return result
 }
 
-function edge({m:{from_nm:a,to_nm:b}}) {
-  if (a.x>b.x || (a.x===b.x && a.y>b.y)) [a,b]=[b,a]
-  return a.x+','+a.y+','+b.x+','+b.y
+function edge({m:{from_nm:a,to_nm:b,arc}}) {
+  const reverse=a.x>b.x || (a.x===b.x && a.y>b.y)
+  const curve=arc ? [a.x+arc.i_nm,a.y+arc.j_nm,Math.sign(arc.sweep_rad)*(reverse?-1:1)] : []
+  if (reverse) [a,b]=[b,a]
+  return [a.x,a.y,b.x,b.y,...curve].join(',')
 }
+const vertices=p=>p.points??[p.a,p.b]
 
 export function matchPaths(a,b) {
   // Preserve multiplicity. Match reversed endpoints as the same line and
@@ -72,7 +75,7 @@ export function pathDiff(s,pair) {
   const guide=box('hint',s.docs[0].positive?
     'Positive E commands only. Recovery and deposition are unknown.':
     'Only segments with known positive advance are shown.')
-  const caption=box('hint','Horizontal model and support paths at unique shared Z heights. Exact endpoints match in either direction. Splitting a line or rounding a coordinate can change a count. Gaps stay blank.')
+  const caption=box('hint','Horizontal model and support paths at unique shared Z heights. Exact endpoints match in either direction. Arcs also require the same centre and bend. Each curve counts once. Splitting a line or rounding a coordinate can change a count. Gaps stay blank.')
   const list=box('traceLegend',heading,controls,
     button('Show most unmatched segments',()=>show(peak),{class:'secondary'},'Most unmatched',glyph('layers',15)),
     readout,source,guide,caption)
@@ -139,7 +142,7 @@ export function pathDiff(s,pair) {
     const [a,b]=level.sides.map(x=>x.layer)
     heading.replaceChildren(text('Z '+height(level.z)),mono('A '+a.id+' · B '+b.id))
     let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity
-    for (const side of level.sides) for (const p of side.paths) for (const [x,y] of [p.a,p.b]) {
+    for (const side of level.sides) for (const p of side.paths) for (const [x,y] of vertices(p)) {
       x0=Math.min(x,x0); x1=Math.max(x,x1); y0=Math.min(y,y0); y1=Math.max(y,y1)
     }
     const scale=Math.min((plot.width-104)/(x1-x0),(plot.height-104)/(y1-y0))
@@ -162,8 +165,9 @@ export function pathDiff(s,pair) {
   }
   function line(pair) {
     const p=pair[0]??pair[1]
-    ctx.moveTo(...project(p.a))
-    ctx.lineTo(...project(p.b))
+    const points=vertices(p)
+    ctx.moveTo(...project(points[0]))
+    for (let i=1;i<points.length;i++) ctx.lineTo(...project(points[i]))
   }
   function draw() {
     const pair=items[chosen]
@@ -192,7 +196,8 @@ export function pathDiff(s,pair) {
       return
     }
     if (step && zoom>1) {
-      const p=pair[0]??pair[1], [x,y]=project(p.a), [u,v]=project(p.b)
+      const points=vertices(pair[0]??pair[1]), mid=Math.floor(points.length/2)
+      const [x,y]=project(points[mid-1]), [u,v]=project(points[mid])
       pan(dx+(plot.width-x-u)/2,dy+(plot.height-y-v)/2)
     } else draw()
     const controls=box('between',iconButton('prev','Previous visible segment',()=>choose(chosen-1,true)),
@@ -206,12 +211,14 @@ export function pathDiff(s,pair) {
     const [x,y]=offset(e)
     let best=8*scale, index=-1
     items.forEach((pair,i)=>{
-      const p=pair[0]??pair[1]
-      const [ax,ay]=project(p.a),[bx,by]=project(p.b)
-      const ex=bx-ax,ey=by-ay
-      const f=Math.max(0,Math.min(1,((x-ax)*ex+(y-ay)*ey)/(ex*ex+ey*ey)))
-      const distance=Math.hypot(ax+f*ex-x,ay+f*ey-y)
-      if (distance<best) {best=distance;index=i}
+      const points=vertices(pair[0]??pair[1])
+      for (let k=1;k<points.length;k++) {
+        const [ax,ay]=project(points[k-1]),[bx,by]=project(points[k])
+        const ex=bx-ax,ey=by-ay
+        const f=Math.max(0,Math.min(1,((x-ax)*ex+(y-ay)*ey)/(ex*ex+ey*ey)))
+        const distance=Math.hypot(ax+f*ex-x,ay+f*ey-y)
+        if (distance<best) {best=distance;index=i}
+      }
     })
     if (index>=0) choose(index)
   }

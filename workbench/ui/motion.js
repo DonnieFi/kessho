@@ -19,7 +19,9 @@ export function reveal({paths, ends, length}, progress) {
     else hi = mid
   }
   const start = lo ? ends[lo-1] : 0
-  return {line: paths[lo].m.line, t: (at-start)/(ends[lo]-start)}
+  const tip={line: paths[lo].m.line, t: (at-start)/(ends[lo]-start)}
+  if (paths[lo].piece!=null) tip.piece=paths[lo].piece
+  return tip
 }
 
 export function throughLine(paths, line) {

@@ -1,3 +1,4 @@
+import { exportBytes } from './ui/limits.js'
 // Trusted registry. Neither the page nor chat can supply a command, path,
 // arbitrary option or native preset. Only tools/install-slicers needs a network.
 import { execFile } from 'node:child_process'
@@ -84,7 +85,7 @@ export async function sliceExternal(stl,options,id) {
         manifest.preset.printerModel!==target.printerName || manifest.settings.layerHeight!==layer ||
         manifest.settings.infillPercent!==infill || manifest.settings.support!==support)
       throw Error('Slicer did not preserve the selected profile, settings or model.')
-    const gcode=await artifact(join(root,'out/plate_1.gcode'),manifest.output,8*1024**2)
+    const gcode=await artifact(join(root,'out/plate_1.gcode'),manifest.output,exportBytes)
     const project=await artifact(join(root,'out/project.3mf'),manifest.project,16*1024**2)
     return {gcode,project,manifest}
   } finally {await rm(root,{recursive:true,force:true})}

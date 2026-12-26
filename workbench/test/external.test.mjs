@@ -4,6 +4,7 @@ import {mkdtemp,readFile,rm,stat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {session} from '../bridge.mjs'
+import {openWindow} from '../host.mjs'
 import {desktop,digest,materialize} from '../studio.mjs'
 import {targets,sliceExternal,checkInstallation} from '../external.mjs'
 import {initialPlan} from '../ui/plan.js'
@@ -123,4 +124,92 @@ for (const printer of ['cc2','p1s']) {
 }
 test('a silent repair is rejected even at unchanged extents and triangle count',real,async()=>{
   await assert.rejects(sliceExternal(box(true),options,'orca-cc2'),/changed the mesh or pose/)
+})
+
+test('real Studio matrix keeps the first and last exports tied to one pose',real,async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'kessho-matrix-'))
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  const {page,browser,denied}=await openWindow({directory,headless:true,studio:{slicers:true}})
+  t.after(()=>browser.close())
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  const btn=name=>page.getByRole('button',{name,exact:true})
+  await page.locator('#stl').setInputFiles({name:'Box.stl',mimeType:'model/stl',buffer:source})
+  await btn('Slicer matrix').click()
+  assert.equal(await btn('Run matrix').innerText(),'Run 12 jobs')
+  await btn('Run matrix').click()
+  const status=page.locator('.matrixTools [role=status]')
+  await status.waitFor({timeout:210000})
+  assert.equal(await status.innerText(),'12 of 12 ready',await page.locator('dialog').innerText())
+  await page.locator('.matrixScroll input[name=matrix-A]').first().check()
+  await page.locator('.matrixScroll input[name=matrix-B]').nth(11).check()
+  await btn('Compare A and B in 3D').click()
+  await btn('Ask about this comparison').waitFor()
+  assert.equal(await btn('Overlay layer paths').count(),0)
+  await btn('Export report').click()
+  await page.getByRole('heading',{name:'Receipt saved'}).waitFor()
+  const name=await page.locator('dialog > b').innerText()
+  const receipt=await readFile(join(directory,name))
+  const meta=JSON.parse(await readFile(join(directory,name.replace('.json','.transfer.json'))))
+  assert.equal(digest(receipt),meta.receiptSha256)
+  assert.deepEqual(meta.items.map(x=>x.adapter.target),['elegoo-cc2','orca-p1s'])
+  assert.deepEqual(meta.items.map(x=>x.plan.layer),[.2,.25])
+  assert.deepEqual(meta.items.map(x=>x.sourceSha256),[digest(source),digest(source)])
+  assert.equal(meta.items[0].posedSha256,meta.items[1].posedSha256)
+  assert.deepEqual(meta.items.map(x=>x.gcodeSha256),JSON.parse(receipt).jobs.map(j=>j.sha256))
+  await page.keyboard.press('Escape')
+  await btn('Prepare').click()
+  await btn('Local projects').click()
+  await btn('Save project').click()
+  await page.locator('body:not(.building) .poseBar').waitFor()
+  await browser.close()
+  assert.deepEqual(errors,[])
+  assert.deepEqual(denied,[])
+
+  const again=await openWindow({directory,headless:true,studio:{slicers:true}})
+  t.after(()=>again.browser.close())
+  const other=again.page
+  other.on('pageerror',e=>errors.push(e.message))
+  const click=name=>other.getByRole('button',{name,exact:true}).click()
+  const snapshot=()=>other.evaluate(()=>window.kesshoAgent.snapshot())
+  await other.evaluate(()=>{
+    window.runs=[]
+    const run=window.sliceMatrixRow
+    window.sliceMatrixRow=input=>{window.runs.push(input.target);return run(input)}
+  })
+  await click('Local projects')
+  await other.locator('.revisionRow').click()
+  await click('Slicer matrix')
+  const ready=other.locator('.matrixTools [role=status]')
+  assert.equal(await ready.innerText(),'12 of 12 ready')
+  await other.locator('[name=matrix-A]').first().check()
+  await other.locator('[name=matrix-B]').nth(11).check()
+  await click('Compare A and B in 3D')
+  await click('Export report')
+  await other.getByRole('heading',{name:'Receipt saved'}).waitFor()
+  const archive=await other.locator('dialog > b').innerText()
+  assert.deepEqual(await readFile(join(directory,archive)),receipt)
+  const restored=JSON.parse(await readFile(join(directory,archive.replace('.json','.transfer.json'))))
+  assert.ok(restored.items.every(row=>row.archived && row.originalReceiptSha256))
+  assert.deepEqual(restored.items.map(x=>x.gcodeSha256),meta.items.map(x=>x.gcodeSha256))
+  assert.deepEqual(await other.evaluate(()=>window.runs),[])
+  await other.keyboard.press('Escape')
+  await click('Prepare')
+  assert.equal((await snapshot()).comparison.b.target,'orca-p1s')
+
+  // Replace just B. The previous pair no longer describes the active history.
+  await click('Slicer matrix')
+  await click('New matrix')
+  for (const label of ['CC2 · ElegooSlicer','CC2 · OrcaSlicer','P1S · Bambu Studio','Use setup 1','Use setup 2'])
+    await other.getByLabel(label,{exact:true}).uncheck()
+  await click('Run matrix')
+  await ready.filter({hasText:'1 of 1 ready'}).waitFor({timeout:90000})
+  assert.deepEqual(await other.evaluate(()=>window.runs),['orca-p1s'])
+  assert.equal((await snapshot()).comparison,undefined)
+  await click('Show all recent slices')
+  assert.equal(await ready.innerText(),'12 of 12 ready')
+  await click('Show last run')
+  assert.equal(await ready.innerText(),'1 of 1 ready')
+  assert.deepEqual(again.denied,[])
+  assert.deepEqual(errors,[])
 })

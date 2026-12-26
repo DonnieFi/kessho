@@ -18,6 +18,12 @@ function fixture(layers) {
     lines.push(';Z:' + z,';LAYER:' + k, 'T' + (k%2), ';TYPE:Outer wall')
     for (const [x,y] of loop) lines.push('G1 X' + x + ' Y' + y + ' Z' + z + ' E.04 F1200')
   }
+  if (layers === 960) {
+    // Cross 8 MiB and put the final source jump beyond line 250,000.
+    const final = lines.pop()
+    for (let i=0; i<1024; i++) lines.push(';' + 'x'.repeat(2047))
+    lines.push(final)
+  }
   const buffer = Buffer.from(lines.join('\n'))
   return { lines, sha256: createHash('sha256').update(buffer).digest('hex'),
     file: { buffer, name:'Synthetic.txt', mimeType:'text/plain' } }
@@ -26,7 +32,7 @@ function fixture(layers) {
 async function run(layers, webgl) {
   const data = fixture(layers)
   const launch = now()
-  const {page, browser, denied} = await openWindow({headless:true, webgl})
+  const {page, browser, denied} = await openWindow({headless:true, webgl, studio: layers===960 ? {} : null})
   const metrics = { layers, webgl, moves: layers*256, sha256: data.sha256,
     launch_ms: now()-launch, chrome: browser.version(), bytes: data.file.buffer.length }
   const errors = []
@@ -99,7 +105,7 @@ async function run(layers, webgl) {
       metrics.pick_ms = now()-pick
     }
     // A self-consistent but wrong source pick must fail as well.
-    assert.equal(metrics.line, webgl ? (layers === 4 ? 270 : 49670) : 10)
+    assert.equal(metrics.line, webgl ? {4:270, 384:49670, 960:124550}[layers] : 10)
     assert.equal(await page.locator('.codebox .chosen').getAttribute('data-line'),String(metrics.line))
     assert.equal(await page.locator('.codebox .chosen code:last-child').textContent(),data.lines[metrics.line-1])
     const jump = now()
@@ -117,6 +123,6 @@ async function run(layers, webgl) {
 }
 
 const layers = Number(process.argv[2])
-if (![4,384].includes(layers)) throw Error('Specify 4 or 384 layers')
+if (![4,384,960].includes(layers)) throw Error('Specify 4, 384 or 960 layers')
 const result = await run(layers,process.argv[3] !== 'text')
 console.log(JSON.stringify({cpu:cpus()[0].model, system_bytes:totalmem(), node:process.version,...result}))

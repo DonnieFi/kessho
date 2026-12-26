@@ -67,15 +67,40 @@ pub fn p1s_arc_notice(mut job: Job) {
     }
 }
 
+// Only bare G90/G91 are qualified mode words. Look for other spellings
+// anywhere on a command row, including compact and zero-padded opcodes.
+// This only disqualifies curves. It never interprets a rejected command.
+pub fn suspect_ij_mode(body: str) -> bool {
+    if body == "G90" || body == "G91" { return false }
+    for i in 0..body.len() {
+        if body.byte(i) != 'G' && body.byte(i) != 'g' { continue }
+        let at = i+1
+        while at < body.len() {
+            let c = body.byte(at)
+            if c != '0' && c != ' ' && c != '\t' && c != '+' { break }
+            at += 1
+        }
+        if at >= body.len() || body.byte(at) != '9' { continue }
+        at += 1
+        while at < body.len() && (body.byte(at) == ' ' || body.byte(at) == '\t') { at += 1 }
+        if at < body.len() && (body.byte(at) == '0' || body.byte(at) == '1') { return true }
+    }
+    false
+}
+
 // Some support paths still contain G2/G3 with arc fitting disabled. Use
-// only a commanded absolute endpoint in the explicitly selected XY plane.
-// Never emit a chord, interpolate the arc, or charge its extrusion.
-pub fn p1s_arc_end(args: str, s: State) -> Option<Point> {
-    if !s.p1s || !s.p1s_xy || !s.mm || s.absolute != .Some(true) || s.absolute_e != .Some(false) ||
+// only the reviewed start-relative IJ form in the selected XY plane.
+pub struct ArcWords {
+    pub axes: AxisWords,
+    pub curve: PlanarArc,
+}
+
+pub fn p1s_arc(args: str, clockwise: bool, s: State) -> Option<ArcWords> {
+    if !s.p1s || s.foreign_ij || !s.p1s_xy || !s.mm || s.absolute != .Some(true) || s.absolute_e != .Some(false) ||
         s.action != .Include || !s.frames.is_empty() || s.x.offset != 0 || s.y.offset != 0 { return .None }
     let .Some(x0) = s.x.pos else { return .None }
     let .Some(y0) = s.y.pos else { return .None }
-    let .Some(z) = s.z.pos else { return .None }
+    if s.z.pos.is_none() { return .None }
     if x0 % 1000 != 0 || y0 % 1000 != 0 { return .None }
     let pos: u64 = 0
     let values: [i64; 5] = [0,0,0,0,0]
@@ -103,5 +128,37 @@ pub fn p1s_arc_end(args: str, s: State) -> Option<Point> {
     let delta = if start > end { start-end } else { end-start }
     if start < 2829.0 || end < 2829.0 || delta > 2829.0 ||
         delta*100.0 > start || delta*100.0 > end { return .None }
-    .Some(Point { x, y, z })
+    // Signed turn between the two radius vectors. Reject coincident
+    // bearings (including radial drift) instead of assuming a full turn.
+    let cross = j*dx - i*dy
+    let dot = -i*dx - j*dy
+    if (cross == 0.0 && dot >= 0.0) || start > 1024000000.0 { return .None }
+    let turn = std.f64.atan2(cross,dot)
+    if clockwise && turn > 0.0 { turn -= 6.283185307179586 }
+    if !clockwise && turn < 0.0 { turn += 6.283185307179586 }
+    let angle = if clockwise { -turn } else { turn }
+    if angle <= 0.0 || angle*start > 1024000000.0 { return .None }
+    // Bound display sagitta by r * step² / 8 <= .01 mm. Also limit
+    // each step to .25 rad, with at least two pieces per curve.
+    let step = std.f64.sqrt(80000.0/start)
+    let parts = std.f64.ceil(angle / (if step < 0.25 { step } else { 0.25 })).to_u64()
+    let curve = PlanarArc { i_nm: values[2], j_nm: values[3], sweep_rad: turn,
+        pieces: std.num.max(2,parts) }
+    .Some(ArcWords { axes: AxisWords { x: .Some(x), y: .Some(y), e: .Some(values[4]) }, curve })
+}
+
+// Subtotals over supported commands inside marked layers. Include
+// standalone primes and E with missing geometry. Never settle debt here.
+pub fn command_e(m: Motion, mut result: Option<CommandE>) {
+    let .Some(delta) = m.e_nm else { return }
+    let e = result ?? CommandE { first: m.line, last: m.line }
+    e.last = m.line
+    if delta < 0 { e.negative_magnitude_nm -= delta }
+    else { e.positive_nm += delta }
+    if m.arc.is_some() {
+        if e.arc_count == 0 { e.first_arc = m.line }
+        e.arc_count += 1
+        e.arc_positive_nm += delta
+    }
+    result = .Some(e)
 }

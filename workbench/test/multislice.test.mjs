@@ -4,7 +4,9 @@ import {openWindow} from '../host.mjs'
 import {digest} from '../studio.mjs'
 import {writeSTL} from '../ui/mesh.js'
 import {answer,initialPlan,preview,propose,setupIssue,summary} from '../ui/plan.js'
-import {hasPreviewPath,project} from '../ui/projection.js'
+import {session} from '../bridge.mjs'
+import {trail,reveal} from '../ui/motion.js'
+import {address,hasPreviewPath,project} from '../ui/projection.js'
 import {commonHeights,matchPaths} from '../ui/path-diff.js'
 
 const mesh=new Float32Array([0,0,0, 8,0,0, 0,4,0, 0,0,0, 8,0,0, 0,0,3])
@@ -82,6 +84,7 @@ function output(id) {
     if (cc2) lines.push(';LAYER:'+(z==='0.2'?1:2),';Z:'+z,';TYPE:Outer wall')
     else lines.push('; CHANGE_LAYER','; Z_HEIGHT: '+z,'; FEATURE: Outer wall')
     lines.push('G1 X0 Y0 Z'+z,'G1 X4 E1 F1500','G1 Y5 E1')
+    if (!cc2) lines.push('G17','G2 X0 Y5 I-2 J0 E.3')
   }
   lines.push('; CONFIG_BLOCK_START','; initial_layer_print_height = 0.2',
     '; sparse_infill_density = '+(id.startsWith('bambu')?'20%':'15%'),'; CONFIG_BLOCK_END')
@@ -183,7 +186,7 @@ test('local engines share an exact pose, commit together and restore by target',
   assert.equal(await page.locator('.geometry-warning').filter({hasText:/Positive E/}).count(),2)
   await btn('Overlay layer paths').click()
   assert.match(await page.locator('dialog').innerText(),/Recovery and deposition are unknown/)
-  assert.equal(await btn('Toggle Shared').locator('b').innerText(),'2')
+  assert.equal(await btn('Toggle Shared').locator('b').innerText(),'3')
   await btn('Zoom into overlay').click()
   assert.equal(await btn('Fit layer overlay').innerText(),'200%')
   const canvas=page.locator('.tracePaper canvas')
@@ -202,7 +205,7 @@ test('local engines share an exact pose, commit together and restore by target',
   await btn('Toggle Shared').click()
   assert.equal(await btn('Overlay source A').count(),0)
   await btn('Toggle Shared').click()
-  await btn('Next visible segment').click()
+  await btn('Previous visible segment').click()
   const sourceLine=(await btn('Overlay source B').innerText()).match(/L(\d+)/)[1]
   await btn('Overlay source B').click()
   await page.locator('dialog .chosen[data-line="'+sourceLine+'"]').waitFor()
@@ -286,8 +289,55 @@ test('local engines share an exact pose, commit together and restore by target',
   const calls=requests.length
   await btn('Prepare').click()
   await btn('Inspect slice').click()
+  await btn('Review P1S material evidence').click()
+  const material=await page.locator('dialog').innerText()
+  assert.match(material,/4[.]600000 mm/)
+  assert.match(material,/2 XY arcs/)
+  assert.match(material,/Fresh material and recovery/)
+  await btn('Inspect first arc · All marked layers').click()
+  assert.match(await page.locator('#inspector').innerText(),/G2 · CW · 180.00°/)
+  await btn('Open selected source').click()
+  assert.match(await page.locator('dialog .chosen').innerText(),/G2 X0 Y5 I-2 J0 E.3/)
+  await page.keyboard.press('Escape')
   await btn('Save G-code').waitFor()
   assert.equal(requests.length,calls)
   assert.deepEqual(errors,[])
   assert.deepEqual(denied,[])
+})
+
+test('native arc playback and overlay preserve source identity and bend', async()=>{
+  const doc=async(end,start=0)=>{
+    const bytes=Buffer.from(['; BambuStudio 02.09.02.65','; printer_model = Bambu Lab P1S',
+      '; gcode_flavor = marlin','G90','G21','M83','G17','; CHANGE_LAYER','; Z_HEIGHT: .2',
+      '; FEATURE: Support','G1 X'+start+' Y0 Z.2 F600',end].join('\n'))
+    const result=await session('.').analyze({inputs:[bytes.toString('base64')]})
+    const [job]=JSON.parse(result.json).jobs
+    return project(job,{bytes})
+  }
+  const a=await doc('G2 X4 Y0 I2 J0 E.3')
+  const reverse=await doc('G3 X0 Y0 I-2 J0 E.3',4)
+  const mirror=await doc('G3 X4 Y0 I2 J0 E.3')
+  const chord=await doc('G1 X4 Y0 E.3')
+  const shifted=await doc('G2 X4 Y0 I2 J1 E.3')
+  const [first]=a.paths
+  assert.ok(a.paths.length>10)
+  assert.equal(a.traceCounts[0],1)
+  assert.deepEqual(first.a,[0,0,.2])
+  assert.deepEqual(a.paths.at(-1).b,[4,0,.2])
+  assert.ok(Math.max(...a.paths.map(p=>p.a[1]))>1.99)
+  assert.ok(Math.min(...mirror.paths.map(p=>p.a[1]))< -1.99)
+  for (const [i,p] of a.paths.entries()) {
+    assert.equal(p.m,first.m)
+    if (i) assert.equal(p.a,a.paths[i-1].b)
+  }
+  address(a,12)
+  assert.equal(a.pick.item,first.m)
+  assert.equal(a.focus,first)
+  const tip=reveal(trail(a.paths),.5)
+  assert.equal(tip.line,12)
+  assert.ok(Math.abs(tip.piece+tip.t-a.paths.length/2)<1e-9)
+  for (const peer of [reverse,mirror,chord,shifted]) {
+    const [level]=commonHeights([a,peer])
+    assert.deepEqual(level.groups.map(g=>g.length),peer===reverse?[0,0,1]:[1,1,0])
+  }
 })

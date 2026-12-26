@@ -1,3 +1,4 @@
+import { exportMiB } from './limits.js'
 import { $, box, button, dialog, el, glyph, letter, select, span, text } from './dom.js'
 
 const slicers = { elegoo: 'ElegooSlicer 1.5.3.5', orca: 'OrcaSlicer 2.5.4',
@@ -18,9 +19,9 @@ export function profileFields(i, label, profile = {}, locked = false) {
 }
 
 export const reasons = {
-  'move-limit': 'Blood’s 100,000-move analysis limit was exceeded. Try a smaller model or coarser layers.',
-  'line-limit': 'Blood’s line limit was exceeded (250,000 lines or an overlong line). Try a smaller plain-text export.',
-  'input-limit': 'This export exceeds the 8 MiB analysis limit.',
+  'move-limit': 'Blood’s 250,000-move analysis limit was exceeded. Try a smaller model or coarser layers.',
+  'line-limit': 'Blood’s line limit was exceeded (500,000 lines or an overlong line). Try a smaller plain-text export.',
+  'input-limit': `This export exceeds the ${exportMiB} MiB analysis limit.`,
   'move': 'The analyzer could not read a motion record. Check the source export.',
   'choose-printer': 'No supported printer was identified. Choose one in Analysis settings only if you know the export.',
   'printer-conflict': 'The selected printer and the export disagree, or the file has conflicting printer declarations.',

@@ -9,14 +9,14 @@ import { createHash } from 'node:crypto'
 import { parseSTL } from '../ui/mesh.js'
 import { initialPlan, checkedPlan, summary, propose, layers, fills, sliceFacts } from '../ui/plan.js'
 import { ender, targets } from '../external.mjs'
+import { exportBytes } from '../ui/limits.js'
 import { session } from '../bridge.mjs'
 
-const max=8*1024**2
-async function original(path) {
+async function original(path,max=8*1024**2) {
   const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
     const s=await fd.stat()
-    if (!s.isFile()||!s.size||s.size>max) throw Error('Choose a regular file no larger than 8 MiB.')
+    if (!s.isFile()||!s.size||s.size>max) throw Error('Choose a regular file within the input limit.')
     const b=Buffer.alloc(s.size+1)
     let count=0,n=1
     while(n>0 && count<b.length) {
@@ -81,9 +81,8 @@ function side(job) {
 }
 async function comparison(server,paths) {
   if (paths.length!==2 || !paths.every(path=>/\.gcode$/i.test(path))) throw Error('Invalid pair.')
-  const inputs=await Promise.all(paths.map(async path=>(await original(path)).toString('base64')))
-  const {json}=await session('.').analyze({inputs})
-  const {jobs,comparison:delta}=JSON.parse(json)
+  const inputs=await Promise.all(paths.map(async path=>(await original(path,exportBytes)).toString('base64')))
+  const {jobs,comparison:delta}=await session('.').analyze({inputs}, result=>result.report)
   const [a,b]=jobs.map(side)
   const data={schema:'kessho.comparison/1',a,b,direction:'B - A',
     declaredSeconds:delta.declared_s,
@@ -99,4 +98,4 @@ async function main() {
   else await preparation(server,args)
   await server.connect(new StdioServerTransport())
 }
-main().catch(()=>{console.error('Kessho: select a regular STL [--target ID] or --compare A.gcode B.gcode with a built analyzer. Use supported files up to 8 MiB each.');process.exitCode=1})
+main().catch(()=>{console.error('Kessho: select a regular STL [--target ID] or --compare A.gcode B.gcode with a built analyzer. Use an STL up to 8 MiB or exports up to 16 MiB each.');process.exitCode=1})

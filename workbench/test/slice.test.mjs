@@ -190,3 +190,40 @@ test('real pinned preset guards bed, skirt and height bounds before slicing', re
     sliceModel(makeStl([[-10, 10, -10, 10, 0, 10]]), { layer: 0.2, infill: 20, support: false }, presetPath + '.missing'),
     /unavailable/)
 })
+
+test('the optional Ender-3 matrix rows retain their PrusaSlicer preset on restart', real, async t => {
+  const { desktop } = await import('../studio.mjs')
+  const { initialPlan } = await import('../ui/plan.js')
+  const { variants } = await import('../ui/matrix.js')
+  const directory = await mkdtemp(join(tmpdir(), 'kessho-matrix-ender-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const options = { preset: presetPath, slicers: true }
+  const app = desktop(options, directory)
+  t.after(() => app.dispose())
+  const model = cube(12, 12, 3)
+  const source = { target: 'prusa-ender3', plan: initialPlan(),
+    data: model.toString('base64'), sourceSha256: sha256(model) }
+  const results = []
+  for (const settings of variants(source.plan)) {
+    const plan = { ...source.plan, ...settings }
+    const row = await app.actions.sliceMatrixRow({ ...source, plan })
+    assert.equal(row.target, source.target)
+    assert.equal(row.sourceSha256, source.sourceSha256)
+    assert.deepEqual(row.plan, plan)
+    assert.ok(row.facts.layerCount > 0)
+    assert.equal(sha256(Buffer.from(row.bytes, 'base64')), row.sha256)
+    results.push(row)
+  }
+  assert.equal(new Set(results.map(r => r.posedSha256)).size, 1)
+  const entries = results.map(({ link }, i) => ({ link, number: i + 1 }))
+  const saved = await app.actions.saveProject({ ...source, name: 'Box', branch: 'A',
+    modelName: 'Box.stl', entries, failures: [], attempts: [] })
+  const second = desktop(options, directory)
+  t.after(() => second.dispose())
+  const opened = await second.actions.openProject(saved.id)
+  for (const [i, item] of opened.entries.entries()) {
+    assert.equal(item.stale, false)
+    assert.equal(item.receiptSha256, results[i].receiptSha256)
+    assert.equal(await second.actions.readProjectSlice(item.link), results[i].bytes)
+  }
+})

@@ -6,7 +6,7 @@ Run commands from the repository root as a **regular user**. Use a fresh checkou
 
 - Linux x86-64-v3, glibc 2.27+, Git, Bash, curl, tar, GNU coreutils, a C toolchain, Clang 16+, Python 3.11+, Node.js 24.4+ and npm. Tested with Debian 13, Clang 19 and Node.js 26.
 - For the viewer: Google Chrome stable or a compatible Chromium build, a working browser sandbox, a graphical session and preferably WebGL 2. DejaVu Sans Mono and Noto Sans CJK JP are recommended. A keyboard-accessible path list is available if WebGL is unavailable.
-- Slicing requires Bubblewrap, util-linux and permission to create unprivileged user namespaces. For CC2 and P1S use the [optional engines](#install-the-cc2-and-p1s-slicers). For Ender-3 use the tested **Debian 13** build of PrusaSlicer 2.9.2.
+- Local project saves require `/usr/bin/flock` from util-linux. Slicing also requires Bubblewrap and permission to create unprivileged user namespaces. For CC2 and P1S use the [optional engines](#install-the-cc2-and-p1s-slicers). For Ender-3 use the tested **Debian 13** build of PrusaSlicer 2.9.2.
 - A Debian example for the system prerequisites, after reviewing the packages: `sudo apt install git build-essential clang curl ca-certificates python3 python3-venv fonts-dejavu-core fonts-noto-cjk`. Install a sufficiently new [Node.js](https://nodejs.org/) and [Chrome](https://www.google.com/chrome/) separately.
 
 The default Playwright channel is Google Chrome. To use a trusted local
@@ -92,5 +92,5 @@ KESSHO_SLICER_PRESET="$PWD/.local/ender3.ini" node --test --test-concurrency=3 w
 
 - **Profile differs or the sandbox fails:** keep the guards intact. Use `--studio` without `--preset`, slice externally and import the result. Do not disable Chrome or Bubblewrap isolation.
 - **No model response:** offline commands work without Ollama. With `--local-ai`, the optional advisor expects an already-running local instance with `qwen3.5:9b`. It does not fetch model weights. See [agent setup](../workbench/README.md#ask-kessho-and-external-agents).
-- **Partial or unsupported:** inspect Issues before drawing conclusions. Plain text only, 8 MiB per input, 100,000 linear moves and 250,000 lines per job. Some small files still exceed the move budget. Keep original exports unchanged.
+- **Partial or unsupported:** inspect Issues before drawing conclusions. Plain text only, 16 MiB per input, 250,000 motion records and 500,000 lines per job. Some small files still exceed the move budget. Keep original exports unchanged.
 - **Tests time out under load:** close other browser work and rerun the same suite with `node --test --test-concurrency=3 workbench/test/*.test.mjs`. Use the preset environment variable above if testing the slicer.

@@ -90,6 +90,9 @@ pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: I
             }
         }
         let suspect = ambiguous(code, body)
+        // A later G90/M83/G17 does not reset arc-centre mode. Keep
+        // uncertainty across recovery, including optional and mixed rows.
+        if state.p1s && (suspect || suspect_ij_mode(body)) { state.foreign_ij = true }
         if !suspect && auxiliary_export(code,args,state) {
             continue
         } else if suspect || mixed_record(code, args) {
