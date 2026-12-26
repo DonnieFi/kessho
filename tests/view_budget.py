@@ -39,6 +39,11 @@ def measure(layers, mode):
     return row
 
 
-for mode in ("view", "text"):
-    for n in (4, 384):
-        print(json.dumps(measure(n, mode)), flush=True)
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--large", action="store_true", help="measure the 960-layer Studio job")
+    layers = (960,) if parser.parse_args().large else (4, 384)
+    for mode in ("view", "text"):
+        for n in layers:
+            print(json.dumps(measure(n, mode)), flush=True)

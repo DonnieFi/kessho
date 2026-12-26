@@ -40,7 +40,7 @@ test('options and byte limits reject before launch; no arbitrary save path', asy
   const client = session('.')
   for (const bad of [{ inputs: [] }, { inputs: ['?'] }, { inputs: [b64, b64, b64] },
     { tower: '--help' }, { rate: '1;echo' }, { rate: -1 },
-    { inputs: [Buffer.alloc(8 * 1024 ** 2 + 1).toString('base64')] }])
+    { inputs: [Buffer.alloc(16 * 1024 ** 2 + 1).toString('base64')] }])
     await assert.rejects(client.analyze({ inputs: [b64], ...bad }))
   await assert.rejects(client.save('../x'), /no longer current/)
 })

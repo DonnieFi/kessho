@@ -63,7 +63,15 @@ AMS operations can leave channel selection and retraction recovery unknown.
 Its preview shows resolved **positive E commands**, which can include
 recovery. Derived fresh material, cost and tool changes remain unknown.
 Even with arc fitting disabled, startup and support paths can contain arcs.
-The analyzer leaves those curves out and flags partial evidence.
+Studio draws qualified P1S XY arcs after explicit G17. An arc counts once
+and matches only another arc with the same endpoints, centre and bend,
+including the reverse traversal. Unsupported curves leave gaps.
+
+In **Inspect**, select the **Positive E** row under layer filament.
+Review slicer declarations beside the derived layer and job subtotals.
+Choose **Inspect first arc** to jump to the curve and check its source. These subtotals include
+standalone primes, so the chart of drawable commands has a narrower scope.
+See [receipt limits](receipt.md#p1s-curves-and-commanded-e).
 
 ### Compare files you already have
 

@@ -54,6 +54,12 @@ priv fn segment(m: Motion, mut t: Timing) -> bool {
     let .Some(a) = m.from_nm else { return false }
     let .Some(b) = m.to_nm else { return false }
     let d = distance(a, b)
+    if m.arc is .Some(curve) {
+        let i = curve.i_nm.to_f64()
+        let j = curve.j_nm.to_f64()
+        let sweep = curve.sweep_rad
+        d = std.f64.sqrt(i*i+j*j) * (if sweep < 0.0 { -sweep } else { sweep }) / 1000000.0
+    }
     if d == 0.0 { return true }
     let .Some(f) = m.feed_nm_min else { return false }
     let v = f.to_f64() / 60000000.0
@@ -69,9 +75,13 @@ priv fn segment(m: Motion, mut t: Timing) -> bool {
 pub fn timing(mut job: Job) {
     let t = Timing {}
     let first: u64 = 0
+    let command = "G0/G1"
     for m in job.moves {
         if !segment(m, mut t) {
-            if first == 0 { first = m.line }
+            if first == 0 {
+                first = m.line
+                if m.arc.is_some() { command = "G2/G3" }
+            }
             t.unresolved += 1
         }
     }
@@ -81,7 +91,7 @@ pub fn timing(mut job: Job) {
     }
     if first > 0 {
         job.motion_known = false
-        issue(mut job, first, "time-gap", "G0/G1", "motion estimate")
+        issue(mut job, first, "time-gap", command, "motion estimate")
     }
     job.timing = t
 }

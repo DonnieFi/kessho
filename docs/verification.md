@@ -6,7 +6,11 @@ After [installing the optional slicers](setup.md#install-the-cc2-and-p1s-slicers
 run `KESSHO_TEST_SLICERS=1 node --test workbench/test/external.test.mjs`.
 The opt-in tests run the four real engine and printer combinations, check
 saved project and G-code identities, and exercise rejection of silent
-mesh repair. The [browser cases](../workbench/test/multislice.test.mjs)
+mesh repair. They also run [a 12-job matrix](matrix.md), reopen the
+project and replace just one side of a comparison. With
+`KESSHO_TEST_SLICERS=1 tools/check-workbench`, the installed engine
+tests run separately from the larger memory and browser cases.
+The [browser cases](../workbench/test/multislice.test.mjs)
 use short synthetic exports through the native reader to check atomic
 pair acceptance, profile changes, layers, source selection and partial
 results. The [bridge cases](../workbench/test/pocket-compare.test.mjs)
@@ -105,19 +109,21 @@ regression for unidentified retraction is M83 → G1 E−1 → T1 → G1 E.5:
 no prior channel is known, so the new channel cannot safely assert clean
 recovery. See `engine/invariants_tests.blood`.
 
-Run all five Anomaly Tear properties with `tools/check` for each PR. The
-[probe](../tests/probe.tear.test.mjs) checks tool order and comment handling
-over 64 generated cases. The [material check](../tests/material.tear.test.mjs)
-uses 128 cases. Two [Studio properties](../tests/studio.tear.test.mjs)
-add 256 cases each and one pinned example apiece. Seed 4262 checks that
-an ambiguous tool reset can only yield an exact signed displacement if the
-possible origins agree or the operator explicitly rebases the selected tool.
-Seed 4263 checks source order, picks and playback prefixes across layer-zero
-gaps in both scrub directions. The [P1S property](../tests/p1s.tear.test.mjs)
-uses seed 6254 to check geometry and estimates under unknown channel history
-across 128 cases and one pinned example. Together these make 832 generated
-cases and three fixed examples. The Studio checks use the real CLI and projection code.
-The browser tests cover GPU rendering separately.
+Run `tools/check` on each PR to exercise the Anomaly Tear properties.
+The nine properties below specify 1,568 generated cases and five fixed
+examples. Browser tests cover GPU rendering separately.
+
+| Check | Seed | Generated cases | Invariant |
+| --- | ---: | ---: | --- |
+| [Probe](../tests/probe.tear.test.mjs) | 23 | 64 | Comments leave the selection order unchanged. |
+| [Material](../tests/material.tear.test.mjs) | 630 | 128 | Each channel retains its own peak displacement through resets and repeated selections. |
+| [Tool resets](../tests/studio.tear.test.mjs) | 4262 | 256 | An ambiguous reset requires agreeing origins or an explicit rebase for an exact delta. |
+| [Playback](../tests/studio.tear.test.mjs) | 4263 | 256 | Source order, picks and playback prefixes survive gaps in both scrub directions. |
+| [Source jumps](../tests/studio.tear.test.mjs) | 4264 | 128 | Jumps near line 500,000 resolve the exact instruction, including gaps and E-only moves. |
+| [P1S channels](../tests/p1s.tear.test.mjs) | 6254 | 128 | Source geometry and declarations survive unknown channel history. |
+| [P1S curves](../tests/p1s.tear.test.mjs) | 2917 | 96 | A resolved turn has one source event and one E term. |
+| [Projects](../tests/projects.tear.test.mjs) | 4311 | 256 | Changed input, profile, build or override invalidates the matching setup. |
+| [Matrix](../tests/matrix.tear.test.mjs) | 6027 | 256 | Every row keeps the pose and the active history keeps the latest result per setup. |
 
 ## Optional external reference
 
@@ -185,7 +191,7 @@ Min / median / max: 12.48 / 12.61 / 12.71 MiB/s.
 
 `tests/safety.py` runs via `tools/check` on Linux. Each child is limited to
 384 MiB address space, six CPU seconds and a ten-second timeout. Checked
-250,001 lines, 100,001 moves, excess selections/metadata, deep or malformed
+500,001 lines, 250,001 moves, excess selections/metadata, deep or malformed
 conditions, invalid UTF-8, containers, control bytes, giant numeric words,
 Unicode diagnostics, literal shell metacharacters, a read-only fixture, FIFO,
 symlink and missing file. Assert refusal or affected-field uncertainty, at

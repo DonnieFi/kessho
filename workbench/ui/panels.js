@@ -1,3 +1,4 @@
+import { exportMiB } from './limits.js'
 import { $, box, button, dialog, duration, el, glyph, iconButton, letter, mm, mono, row, section, span, text, tool } from './dom.js'
 import { current, declarations, layer, layerLabel, transitions, valid } from './projection.js'
 import { selectionLabel } from './timeline.js'
@@ -21,7 +22,7 @@ export function rail(s) {
   })
   const blocks = [section(box('between', 'Scenarios', iconButton('plus', 'Open exports', () => s.open())), cards)]
   if (!d) return [...blocks, section('Build plate', box('muted', 'No exports selected.')),
-    section('Input', row('Format', 'Plain G-code'), row('Limit', '8 MiB / file'), row('Access', 'Read only'))]
+    section('Input', row('Format', 'Plain G-code'), row('Limit', `${exportMiB} MiB / file`), row('Access', 'Read only'))]
   const j = d.job
   const replace = button('Replace export ' + letter(s.active), () => s.open(s.active), { class: 'replace' },
     glyph('import'), 'Replace ' + letter(s.active))
@@ -126,7 +127,9 @@ function detail(s,d) {
   if (p.type === 'path') {
     title = e.feature
     sub = e.advance_nm > 0 ? 'Selected path' : 'Motion · no known advance'
-    if (d.positive) rows.push(row('Signed E command',mm(e.e_nm,5)))
+    if (d.positive) rows.push(row('Signed E command',mm(e.e_nm,6)))
+    if (e.arc) rows.push(row('XY arc', (e.arc.sweep_rad<0?'G2 · CW':'G3 · CCW')+
+      ' · '+(Math.abs(e.arc.sweep_rad)*180/Math.PI).toFixed(2)+'°'))
     icon = 'wave'
     rows.push(row('Fresh E', mm(e.advance_nm, 5)), row('Recovered', mm(e.recovered_nm, 5)),
       row('Tool', tool(e.tool)))
@@ -171,7 +174,7 @@ export function inspector(s) {
   const d = s.docs[s.active]
   const heading = box('panel-head', text('Layer inspector'), iconButton('settings', 'Evidence and assumptions', s.info))
   if (!d) return [heading, section('Evidence', 'Select an export to see source-linked toolpaths.'),
-    section('Supported scope', 'Linear motion and explicit extrusion. No printer or network connection.')]
+    section('Supported scope', 'Linear motion, qualified P1S XY arcs and explicit extrusion. No printer or network connection.')]
   const j = d.job
   if (!valid(d)) return [heading, section('Unsupported input', j.issues.map(e => row(e.code, e.line ? 'L' + e.line : 'File'))),
     section('Replace source', button('Choose another export', () => s.open(s.active), { class: 'secondary' }))]
@@ -190,6 +193,8 @@ export function inspector(s) {
     iconButton('down', 'All layer terms', s.ledger)),
     box('quantity', text(d.positive?'Unknown':mm(l?.advance_nm ?? j.unlayered_nm, 2)),
       span('', j.advances_known ? 'Derived' : 'Partial')), distribution,
+    d.positive && button('Review P1S material evidence',s.ledger,{class:'row'},
+      span('', 'Positive E · derived'),span('grow'),text(mm(l?.marked_e?.positive_nm,3))),
     bars.slice(0,3).map((b,i) => button('First term L' + b.first, () => s.at(s.active,b.first),
       { class: 'row bucket' }, span('dot color' + i), span('', b.feature), span('grow'), text(mm(b.advance_nm,2)))),
     bars.length > 3 ? button('All ' + bars.length + ' groups', s.ledger, { class: 'more' }) :
@@ -231,6 +236,30 @@ export function ledger(s) {
   const d = s.docs[s.active]
   const j = d.job
   const l = layer(d)
+  if (d.positive) {
+    const source=(label,line,value)=>button(label+' at L'+line,()=>s.source(s.active,line),
+      {class:'row'},span('',label),mono('L'+line),span('grow'),text(value))
+    const terms=(name,e)=>box('stack',box('eyebrow',name+' · derived'),
+      e ? [
+        row('Positive E',mm(e.positive_nm,6)),
+        row('Included in '+e.arc_count+' XY arc'+(e.arc_count===1?'':'s'),mm(e.arc_positive_nm,6)),
+        row('Negative E magnitude',mm(e.negative_magnitude_nm,6)),
+        e.first_arc>0 && button('Inspect first arc · '+name,()=>{
+          $('dialog').close()
+          s.at(s.active,e.first_arc)
+        },{class:'row'},span('', 'Inspect first arc'),mono('L'+e.first_arc),span('grow'),glyph('wave',16)),
+        source('First supported E',e.first,'View source'),
+        source('Last supported E',e.last,'View source')
+      ] : span('hint','No resolved E commands in this scope.'))
+    const facts=j.facts.filter(f=>['used_mm','total_g'].includes(f.key))
+    return dialog('P1S material evidence',
+      box('eyebrow','Job · declared by slicer'),
+      facts.length?facts.map(f=>source(f.key==='used_mm'?'Length (mm)':'Mass (g)',f.line,f.value)):'Unknown',
+      box('hint','Raw declarations. Duplicate or conflicting values are not combined.'),
+      l && terms('Layer '+l.id,l.marked_e),terms('All marked layers',j.marked_e),
+      box('hint','Marked layers can include primes, motion with missing endpoints and end routines. Unresolved commands and optional branches are omitted. The chart counts only drawable positive E commands.'),
+      row('Fresh material and recovery','Unknown'),row('Cost and measured usage','Unknown'))
+  }
   const groups = l?.buckets || j.buckets
   dialog(l ? 'Layer ' + l.id + ' · explicit advance' : 'Job · explicit advance',
     box('hint', 'Derived from supported E after recovery. One source range per tool and role. ' +
@@ -254,7 +283,7 @@ export function info(s) {
       (hint ? 'Start-comment hint' : 'Export declaration') + ' · L' + imported.line),
     row('Scope', j.state), box('hint', s.report.scope),
     el('ul', {}, s.report.assumptions.map(a => el('li', {}, a))),
-    box('hint',d.positive?'The viewer traces positive E commands with resolved endpoints in marked layers. The chart counts these segments per layer. Their lengths and counts do not establish fresh material or deposition.':
+    box('hint',d.positive?'The viewer traces positive E commands with resolved endpoints in marked layers. The chart counts these commands once per source line, including approximated XY arcs. Their lengths and counts do not establish fresh material or deposition.':
       'Solid shows all supported advances. Cutaway exposes the selected layer on one side.'),
     box('hint','The grid is in mm. Rounded 0.42 × 0.20 mm strokes are viewer styling, not a width or height measurement. Amber = active, cream = selected, blue = optional other motion. No surface reconstruction or collision test.'),
     j.branches.length ? button('Review conditions', () => dialog('Conditional scope',

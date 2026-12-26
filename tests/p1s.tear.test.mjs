@@ -58,3 +58,41 @@ propTest('P1S keeps source geometry and declarations across unknown channel hist
       assert.equal(m.recovered_nm, null)
     }
   }).example([[1, -1, 0], true, false]))
+
+propTest('P1S signed quarter and long turns remain one source event and one E term',
+  { seed: 2917, maxRuns: 96 },
+  property(gen.int({min:1,max:64}), gen.bool(), gen.bool(), gen.bool(), (r,cw,above,plane) => {
+    const y=above?r:-r
+    const input=['; BambuStudio 02.09.02.65','; printer_model = Bambu Lab P1S',
+      '; gcode_flavor = marlin','G90','G21','M83',plane?'G17':'; unknown plane',
+      'G1 E9','; CHANGE_LAYER','; Z_HEIGHT: .2','; FEATURE: Support',
+      'G1 X'+r+' Y0 Z.2 F600','G1 E-.5',
+      (cw?'G2':'G3')+' X0 Y'+y+' I-'+r+' J0 E.25',
+      'G1 X3 Y1 Z.2 E.75','M622 J1','G1 E5','M623'].join('\n')
+    const result=spawnSync('build/kessho',['--json','--price','0:CAD:20','-'],{input,timeout:3000})
+    assert.equal(result.status,1)
+    const {jobs:[j],rules}=JSON.parse(result.stdout)
+    const arcs=j.moves.filter(m=>m.arc)
+    assert.equal(arcs.length,+plane)
+    assert.equal(rules,plane?'exports/2':'exports/1')
+    assert.equal(j.marked_e.positive_nm,plane?1000000:750000)
+    assert.equal(j.marked_e.negative_magnitude_nm,500000)
+    assert.equal(j.marked_e.first_arc,plane?14:0)
+    assert.equal(j.marked_e.arc_positive_nm,plane?250000:0)
+    assert.deepEqual(j.marked_e,j.layers[0].marked_e)
+    assert.equal(j.estimated_g,null)
+    assert.equal(j.priced,null)
+    assert.equal(j.advance_nm,0)
+    const next=j.moves.at(-1)
+    if (!plane) { assert.equal(next.from_nm,null); return }
+    const [m]=arcs
+    assert.equal(m.line,14)
+    assert.equal(m.feature_line,11)
+    assert.equal(m.advance_nm,null)
+    assert.equal(m.recovered_nm,null)
+    assert.deepEqual(next.from_nm,m.to_nm)
+    const expected=(cw?-1:1)*(cw===above?3:1)*Math.PI/2
+    assert.ok(Math.abs(m.arc.sweep_rad-expected)<1e-10)
+    assert.ok(r*(1-Math.cos(expected/2/m.arc.pieces))<=0.01)
+    assert.ok(Math.abs(j.timing.distance_mm-Math.abs(expected)*r-Math.hypot(3,y-1))<1e-8)
+  }).example([1,true,true,true]))

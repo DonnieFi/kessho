@@ -9,4 +9,19 @@ if [[ -n ${KESSHO_CHROMIUM_EXECUTABLE:-} && $KESSHO_CHROMIUM_EXECUTABLE != /* ]]
 fi
 "${KESSHO_CHROMIUM_EXECUTABLE:-google-chrome}" --version
 node --version
-node --test --test-concurrency=3 workbench/test/*.test.mjs
+# The installed engines extract whole AppImages while a browser is open.
+# Keep that opt-in group separate from the large-pair and archive stress
+# tests. Every test file still runs once.
+regular=()
+installed=()
+for file in workbench/test/*.test.mjs; do
+  if [[ ${KESSHO_TEST_SLICERS:-} == 1 && $file == workbench/test/external.test.mjs ]]; then
+    installed+=("$file")
+  else
+    regular+=("$file")
+  fi
+done
+node --test --test-concurrency=3 "${regular[@]}"
+if ((${#installed[@]})); then
+  node --test "${installed[@]}"
+fi

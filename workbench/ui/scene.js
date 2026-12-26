@@ -16,12 +16,12 @@ function lastVisibleLine(d) {
 }
 
 // Flattened capsules are a display convention, never a bead width estimate.
-// IDs are one-based source lines (at most 250000), exactly representable in
+// IDs are one-based source lines (at most 500000), exactly representable in
 // float32. The picking pass repeats the same clipping, filtering and depth test.
 const strandVertex = `
 attribute vec3 startPoint, endPoint;
 attribute vec4 info;
-uniform float unpose, cut, marker, mode, lastLine, tip;
+uniform float unpose, cut, marker, mode, lastLine, tip, tipPiece;
 #ifdef MOVING
 uniform float selected;
 uniform vec3 eye;
@@ -32,6 +32,11 @@ varying vec4 hit;
 void main(){
   // Reject whole segments beyond a time/height plane before rasterizing.
   // Retain straddling strands for exact per-fragment sectioning.
+  float piece = info.w > 0. ? info.w - 1. : -info.w;
+  if (info.y == lastLine && piece > tipPiece) {
+    gl_Position = vec4(2.,2.,2.,1.);
+    return;
+  }
   bool ahead = info.y > lastLine;
   if (ahead && (mode < 1.5 || max(startPoint.x,endPoint.x)+.25 < cut)) {
     gl_Position = vec4(2.,2.,2.,1.);
@@ -42,7 +47,7 @@ void main(){
   vec3 up = normalize(cross(side,t));
   float r = info.w > 0. ? .216 : .04;
   float h = info.w > 0. ? .106 : .04;
-  vec3 end = info.y == lastLine ? mix(startPoint, endPoint, tip) : endPoint;
+  vec3 end = info.y == lastLine && piece == tipPiece ? mix(startPoint, endPoint, tip) : endPoint;
   vec3 anchor = position.y < 0. ? startPoint : end;
   P = anchor + (side * position.x + t * (position.y - sign(position.y)*.5))*r
            + up * position.z*h - vec3(0,0,h);
@@ -178,6 +183,10 @@ function compactShape() {
   return shape
 }
 
+// Preserve the sign test for traced motion and encode display order
+// within a single source line independently of the picking ID.
+const strandCode = p => p.trace ? 1+(p.piece??0) : -(p.piece??0)
+
 function instances(paths, origin, preview = false) {
   const compact = preview || paths.length > 12000
   const shape = compact ? compactShape() : new T.CapsuleGeometry(1,1,2,8)
@@ -194,7 +203,7 @@ function instances(paths, origin, preview = false) {
     ids[4*i] = p.index
     ids[4*i+1] = p.m.line
     ids[4*i+2] = p.m.tool ?? -1
-    ids[4*i+3] = Number(p.trace)
+    ids[4*i+3] = strandCode(p)
   })
   g.setAttribute('startPoint', new T.InstancedBufferAttribute(starts, 3))
   g.setAttribute('endPoint', new T.InstancedBufferAttribute(ends, 3))
@@ -210,7 +219,7 @@ function updateStrand(g, slot, path, origin) {
   const { startPoint, endPoint, info } = g.attributes
   for (const [target, v] of [[startPoint,path.a],[endPoint,path.b]])
     target.setXYZ(slot, v[0]-origin.x, v[1]-origin.y, v[2]-origin.z)
-  info.setXYZW(slot, path.index, path.m.line, path.m.tool ?? -1, Number(path.trace))
+  info.setXYZW(slot, path.index, path.m.line, path.m.tool ?? -1, strandCode(path))
   for (const attr of [startPoint,endPoint,info]) {
     attr.addUpdateRange(slot*attr.itemSize, attr.itemSize)
     attr.needsUpdate = true
@@ -244,7 +253,7 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
   camera.up.set(0, 0, 1)
   const scene = new T.Scene()
   const uniforms = {}
-  for (const name of ['mode','marker','selected','cut','picking','spacing','lastLine','unpose','tip','backdrop'])
+  for (const name of ['mode','marker','selected','cut','picking','spacing','lastLine','unpose','tip','tipPiece','backdrop'])
     uniforms[name] = { value: 0 }
   for (const name of ['eye','rightAxis','upAxis','halfBox'])
     uniforms[name] = { value: new T.Vector3() }
@@ -272,7 +281,7 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
   const center = new T.Vector3(), half = uniforms.halfBox.value
   const eye = uniforms.eye.value, r = uniforms.rightAxis.value, u = uniforms.upAxis.value
   let key, raf, drag, settle, detailed, quick, sample, filtered, previewLayer, overview, destroyed = false
-  let dynamicSlot = -1, dynamicLine
+  let dynamicSlot = -1, dynamicPath
   let drawnWidth = 0, drawnHeight = 0
   let previewPending = false
   const request = (motion = false) => {
@@ -313,17 +322,17 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
         // During a scrub only the selected strand changes. Keep its slot
         // separate from the fixed overview, just like a dense playback tip.
         dynamicSlot = !active || step > 1 ? list.length : -1
-        dynamicLine = null
+        dynamicPath = null
         if (dynamicSlot >= 0) list.push(filtered[0])
         sample = instances(list, center, true)
       }
       if (dynamicSlot >= 0) {
         const line = d.run?.tip?.line
         sample.instanceCount = dynamicSlot
-        const p = active ? line && active[throughLine(active,line)-1] : d.focus
+        const p = active ? line && active[throughLine(active,line-1)+(d.run.tip.piece??0)] : d.focus
         if (p && (active ? p.m.line === line : !overview.has(p) && matches(d, p))) {
-          if (p.m.line !== dynamicLine) updateStrand(sample, dynamicSlot, p, center)
-          dynamicLine = p.m.line
+          if (p !== dynamicPath) updateStrand(sample, dynamicSlot, p, center)
+          dynamicPath = p
           sample.instanceCount++
         }
       }
@@ -418,6 +427,7 @@ export function mountScene(node, d, { onCamera, onLine, prepared = false, inMoti
     uniforms.selected.value = d.focus?.m.line ?? -1
     uniforms.cut.value = (d.clip * 2 - 1) * half.x
     uniforms.lastLine.value = last
+    uniforms.tipPiece.value = tip ? tip.piece??0 : 40000
     uniforms.tip.value = tip?.t ?? 1
     canvas.dataset.front = tip ? tip.line + ':' + tip.t.toFixed(5) : ''
     if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) ||
@@ -595,7 +605,7 @@ export function mountOutline(host, d, onLine) {
   const n = 12
   function request() {
     const limit = lastVisibleLine(d)
-    const rows = d.paths.filter(p => matches(d,p) && p.m.line <= limit)
+    const rows = d.paths.filter(p => !p.piece && matches(d,p) && p.m.line <= limit)
     page = Math.min(page, Math.max(0, Math.ceil(rows.length / n) - 1))
     const move = step => { page += step; request() }
     const head = box('between', text('Text paths · ' + rows.length),

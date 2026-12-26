@@ -1,3 +1,5 @@
+import { throughLine } from './motion.js'
+
 // Index the wire records for display. Never interpret a G-code command here.
 export const home = () => ({ yaw: 0.32, pitch: 0.71, zoom: 1, x: 0, y: 0 })
 export const valid = d => d && d.job.state !== 'invalid'
@@ -54,6 +56,22 @@ export function hasPreviewPath(job) {
   return job.moves.some(m=>trace(m,positive) && hasSegment(m))
 }
 
+// Preview only. Use the native signed turn and sample count. Interpolate
+// the small, accepted radius discrepancy and pin both commanded endpoints.
+function curvePoints({a,b,m:{arc}}) {
+  const i=arc.i_nm/1e6, j=arc.j_nm/1e6
+  const cx=a[0]+i, cy=a[1]+j
+  const r=Math.hypot(i,j), dr=Math.hypot(b[0]-cx,b[1]-cy)-r
+  const start=Math.atan2(-j,-i)
+  const points=[a]
+  for (let k=1;k<arc.pieces;k++) {
+    const f=k/arc.pieces, theta=start+arc.sweep_rad*f
+    points.push([cx+(r+dr*f)*Math.cos(theta),cy+(r+dr*f)*Math.sin(theta),a[2]])
+  }
+  points.push(b)
+  return points
+}
+
 function indexPaths(job,positive) {
   const roles = positive?new Map(job.facts.filter(f=>f.key.startsWith('role:')).map(f=>[f.key.slice(5),f.value])):
     new Map(job.buckets.map(b => [b.tool + '/' + b.feature, b.group]))
@@ -62,9 +80,15 @@ function indexPaths(job,positive) {
     const a = m.from_nm, b = m.to_nm
     if (!hasSegment(m)) continue
     const v = p => [p.x / 1e6, p.y / 1e6, p.z / 1e6]
-    paths.push({ m, a: v(a), b: v(b), trace: trace(m,positive),
+    const path = { m, a: v(a), b: v(b), trace: trace(m,positive),
       group: roles.get(positive?m.feature:m.tool + '/' + m.feature) || 'other',
-      index: m.layer === 0 ? -1 : markerAt(job.layers, m.line) })
+      index: m.layer === 0 ? -1 : markerAt(job.layers, m.line) }
+    if (!m.arc) paths.push(path)
+    else {
+      const points=curvePoints(path)
+      for (let piece=0;piece<m.arc.pieces;piece++)
+        paths.push({...path,points,piece,a:points[piece],b:points[piece+1]})
+    }
   }
   return paths
 }
@@ -84,7 +108,7 @@ export function project(job, input) {
   for (const p of paths) {
     if (!d.byLayer.has(p.index)) d.byLayer.set(p.index, [])
     d.byLayer.get(p.index).push(p)
-    if (positive && p.trace && p.index>=0) d.traceCounts[p.index]++
+    if (positive && p.trace && !p.piece && p.index>=0) d.traceCounts[p.index]++
   }
   const middle = Math.max(0, Math.ceil(job.layers.length / 2) - 1)
   const sparse = job.layers.findIndex(l => l.buckets.some(b => b.feature === 'Sparse infill'))
@@ -124,8 +148,11 @@ export function choose(d, type, item) {
   d.pick = { type, item }
   if (type === 'selection' || type === 'path' || type === 'marker')
     d.index = item.layer === 0 ? -1 : markerAt(d.job.layers, item.line)
-  d.focus = (type === 'selection' ? following(d, item) :
-    d.paths.find(p => p.m.line === item.line)) || null
+  // Paths are source ordered. Lower bound keeps the first segment if
+  // several drawable pieces correspond to the same instruction.
+  const path = d.paths[throughLine(d.paths, item.line - 1)]
+  d.focus = type === 'selection' ? following(d, item) || null :
+    path?.m.line === item.line ? path : null
   if (d.focus) {
     if (!inScope(d, d.focus)) {
       d.scope = ['part', 'tower'].includes(d.focus.group) ? d.focus.group : 'plate'
@@ -144,8 +171,8 @@ export function address(d, line) {
   const j = d.job
   for (const [type, list] of [['selection', j.selections], ['path', j.moves], ['marker', j.layers],
     ['issue', j.issues], ['branch', j.branches], ['fact', j.facts]]) {
-    const item = list.find(it => it.line === line)
-    if (item) return choose(d, type, item)
+    const item = type === 'path' ? list[markerAt(list, line)] : list.find(it => it.line === line)
+    if (item?.line === line) return choose(d, type, item)
   }
   choose(d, 'source', { line })
 }

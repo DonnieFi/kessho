@@ -22,6 +22,10 @@ you generated the example. The wrapper detects that file automatically.
 See the [slicer walkthrough](../docs/slicer-comparison.md) for results,
 engine versions and caveats.
 
+In **Prepare**, choose [**Slicer matrix**](../docs/matrix.md) to try up
+to three setups on the same posed mesh, sort by the slicers' estimates
+and send any two accepted rows to **Compare**.
+
 1. **Open STL** or drop a single regular ASCII or binary STL (8 MiB limit).
    Units are assumed to be mm. Dragging changes the camera, not the part.
    Edit the axis fields or use **Ask Kessho**. Choose **Apply change** to
@@ -40,14 +44,15 @@ engine versions and caveats.
    and [slicers.py](slicers.py) for the handoff. The Ender-3 adapter in
    [slice.mjs](slice.mjs) uses a separate PrusaSlicer 2.9.2 installation.
    Its optional tests use `KESSHO_SLICER_PRESET` pointing to the reviewed file.
-   The analyzer also limits a job to 100,000 moves and 250,000 lines. A
-   generated export can reach those limits well below 8 MiB. Failed slices
+   The analyzer also limits a job to 250,000 moves and 500,000 lines. A
+   generated export can reach those limits well below 16 MiB. Failed slices
    leave the STL and earlier accepted slices in place.
 3. **Inspect** reads unchanged output bytes with Blood. Play layers, choose
    Cutaway, click a strand, press S. **Ask** returns to the matching pose to
    ask about the slice. Back in **Prepare**, change one setting, slice again
    and **Compare**. A revision without a corresponding slice has no estimate.
-   Up to four recent slices are kept in this window. **Overlay layer paths**
+   Up to 16 recent slices are kept in this window. Use **Projects** in Prepare
+   to [save, branch and reopen your work](../docs/projects.md). **Overlay layer paths**
    shows exact segment matches at common heights for the same printer
    and pose. Choose **Compare slicer settings** for resolved defaults.
    For existing plain G-code choose **Compare declared settings** to
@@ -108,7 +113,7 @@ schema applies only to Ender-3. Other targets require a target-bound
 `kessho.proposal/2` packet.
 
 In `--compare` mode choose two regular, non-symlink G-code files up to
-8 MiB each. The built native analyzer reads them at startup. The sole
+16 MiB each. The built native analyzer reads them at startup. The sole
 tool **describe_comparison** takes no arguments. It returns a filtered
 summary of each export, estimate source lines and B minus A. Missing
 values remain null. Paths, free-form comments and G-code stay out of the
@@ -135,10 +140,11 @@ through stdin, verifies returned SHA-256 identities, rule/schema and cardinality
 and retains only the latest unmodified JSON for export. Large responses
 are compressed on the way to the viewer. A layer change selects paths by
 marker occurrence, so repeated layer numbers remain distinct. Replay clips
-the drawing by source line even when the current motion has no known layer. The browser cannot
-provide executable or output paths. Limits: 8 MiB per file, 30 s analyzer
-timeout, 96 MiB output ceiling. A nonzero native status can carry usable
-evidence; invalid sides must not become zero or be drawn as valid plans.
+the drawing by source line even when the current motion has no known layer.
+The browser cannot provide executable or output paths. Each plain export
+can use up to 16 MiB. The analyzer has a 30 s timeout and a 256 MiB output
+ceiling for the whole receipt. A nonzero native status can carry usable
+evidence. Invalid sides must not become zero or be drawn as valid plans.
 
 ## Run
 

@@ -1,4 +1,5 @@
 // Transport only. No G-code parsing or accounting lives in the host.
+import { exportBytes as limit, exportMiB } from './ui/limits.js'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -6,12 +7,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const binary = fileURLToPath(new URL('../build/kessho', import.meta.url))
-const limit = 8 * 1024 ** 2
+export const receiptLimit = 256 * 1024 ** 2
 const digest = data => createHash('sha256').update(data).digest('hex')
 
 function bytes(encoded) {
   if (typeof encoded !== 'string' || encoded.length > 4 * Math.ceil(limit / 3))
-    throw Error('Choose plain exports up to 8 MiB each.')
+    throw Error(`Choose plain exports up to ${exportMiB} MiB each.`)
   const data = Buffer.from(encoded, 'base64')
   if (data.length > limit || data.toString('base64') !== encoded)
     throw Error('Invalid input transport.')
@@ -22,7 +23,7 @@ function native(args, data) {
   return new Promise((resolve, reject) => {
     const child = execFile(binary, args, {
       encoding: 'buffer', timeout: 30_000, killSignal: 'SIGKILL',
-      maxBuffer: 96 * 1024 ** 2, env: { LANG: 'C', TZ: 'UTC' }
+      maxBuffer: receiptLimit, env: { LANG: 'C', TZ: 'UTC' }
     }, (error, stdout, stderr) => {
       if (stderr.length || (error && ![1, 2].includes(error.code)))
         reject(Error('Blood analyzer unavailable or over its time/output limit.'))
@@ -35,20 +36,21 @@ function native(args, data) {
 
 export function verify(wire, files) {
   const report = JSON.parse(wire)
-  if (report.schema !== 'kessho/1' || !['cc2/1','exports/1'].includes(report.rules) ||
+  if (report.schema !== 'kessho/1' || !['cc2/1','exports/1','exports/2'].includes(report.rules) ||
       report.jobs.length !== files.length || Boolean(report.comparison) !== (files.length === 2))
     throw Error('Unsupported receipt format.')
   report.jobs.forEach((job, i) => {
     if (job.byte_count !== files[i].length || job.sha256 !== digest(files[i]))
       throw Error('Stale receipt: input identity mismatch.')
   })
+  return report
 }
 
 // One exclusive operation and one immutable receipt per window. Browser data
 // never supplies filenames, output locations, executable paths or shell text.
 export function session(directory,{processDetails=false}={}) {
   let current, busy = false
-  async function analyze({ inputs, tower = 'profile', rate = '', profiles = [] }) {
+  async function analyze({ inputs, tower = 'profile', rate = '', profiles = [] }, project) {
     if (busy) throw Error('Analysis already running.')
     busy = true
     current = undefined
@@ -80,10 +82,14 @@ export function session(directory,{processDetails=false}={}) {
       }
       if (files.length === 2) args.push('--pair-stdin', String(files[0].length))
       else args.push('-')
-      const wire = await native(args, Buffer.concat(files))
-      verify(wire, files)
-      current = { token: randomUUID(), wire }
-      return { token: current.token, json: wire.toString('utf8') }
+      const wire = await native(args, files.length === 1 ? files[0] : Buffer.concat(files))
+      // Only the host supplies a projection. Validate once, then compress
+      // the original bytes or derive a summary without parsing a second time.
+      const report = verify(wire, files)
+      const token = randomUUID()
+      const result = project ? project({ token, wire, report }) : { token, json: wire.toString('utf8') }
+      current = { token, wire }
+      return result
     } finally {
       busy = false
     }

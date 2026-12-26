@@ -29,10 +29,10 @@ for raw, reason in [
     (b"G1 X0\nG1 X\xfe", "invalid-utf8"),
     (b"PK\x03\x04T0\nG1 E8", "control-byte"),
     (b"\x1f\x8b\x08\x00", "control-byte"),
-    (b";\n"*250001, "line-limit"),
+    (b";\n"*500001, "line-limit"),
     (b"T0\n" + b"SET_CONDITION A=UNKNOWN\n"*5000, "condition-limit"),
     (b"T0\n"*4097, "selection-limit"),
-    (b"T0\nM83\n;TYPE:Support\n" + b"G1 E.1\n"*100001, "move-limit"),
+    (b"T0\nM83\n;TYPE:Support\n" + b"G1 E.1\n"*250001, "move-limit"),
     (b"T0\n" + b"; layer_height = 1\n"*129, "metadata-limit"),
     (b"T0\n" + b"BAD\n"*500 + b"SET_CONDITION_END A=X", "unexpected-end"),
 ]:

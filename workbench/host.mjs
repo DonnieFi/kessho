@@ -6,6 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { chromium } from 'playwright'
+import { exportBytes } from './ui/limits.js'
 import { session } from './bridge.mjs'
 
 const origin = 'https://kessho.invalid/'
@@ -29,11 +30,13 @@ async function resources(studio) {
   await add('', 'ui/index.html', 'text/html; charset=utf-8')
   await add('ui.css', 'ui/ui.css', 'text/css')
   await add('inter.woff2', '../.local/render/inter.woff2', 'font/woff2')
-  for (const name of ['main', 'dom', 'compare', 'path-diff', 'panels', 'replay', 'scene', 'stack', 'projection', 'timeline', 'motion', 'imports'])
+  for (const name of ['main', 'limits', 'dom', 'compare', 'path-diff', 'panels', 'replay', 'scene', 'stack', 'projection', 'timeline', 'motion', 'imports'])
     await add(name + '.js', 'ui/' + name + '.js', 'text/javascript')
   if (studio) {
+    await add('projects.css','ui/projects.css','text/css')
     await add('studio.css','ui/studio.css','text/css')
-    for (const name of ['studio','plate','chat','mesh','plan','intent'])
+    await add('matrix.css','ui/matrix.css','text/css')
+    for (const name of ['studio','projects','matrix','matrix-dialog','plate','chat','mesh','plan','intent'])
       await add(name+'.js', 'ui/'+name+'.js', 'text/javascript')
   }
   for (const name of ['core', 'module'])
@@ -61,9 +64,9 @@ async function resources(studio) {
 // Compress only the browser transport. Saving always uses the original native bytes.
 const gzip = data => gzipSync(data, { level: 1 }).toString('base64')
 
-function pack({ token, json }) {
-  if (json.length < 65536) return { token, json }
-  return { token, gzip: gzip(json) }
+function pack({ token, wire }) {
+  if (wire.length < 65536) return { token, json: wire.toString('utf8') }
+  return { token, gzip: gzip(wire) }
 }
 
 export async function openWindow({
@@ -79,7 +82,7 @@ export async function openWindow({
   const extension=studio && (await import('./studio.mjs')).desktop(studio,directory)
   // The launcher may supply reviewed buffers, never a browser-controlled path.
   const titles = examples.map(({ name, title, bytes, pair }) => {
-    if (!Buffer.isBuffer(bytes) || bytes.length > 8 * 1024 ** 2 || !name || !title)
+    if (!Buffer.isBuffer(bytes) || bytes.length > exportBytes || !name || !title)
       throw Error('Invalid local example.')
     return { name, title, pair }
   })
@@ -95,9 +98,9 @@ export async function openWindow({
   const load = async ({ ids, rate = '' }) => {
     checkIds(ids)
     const inputs = ids.map(i => examples[i].bytes.toString('base64'))
-    const pending = viewer.analyze({ inputs, rate })
+    const pending = viewer.analyze({ inputs, rate }, pack)
     const sources = ids.map(i => gzip(examples[i].bytes))
-    return { ...pack(await pending), sources }
+    return { ...await pending, sources }
   }
   // Start native analysis alongside launch, avoiding a second analysis just to set labels.
   let ready = initial && load(initial)
@@ -126,19 +129,21 @@ export async function openWindow({
     })
     const page = await context.newPage()
     context.on('page', other => { if (other !== page) void other.close() })
-    const actions = { readPlan: async data => pack(await viewer.analyze(data)), saveReceipt: viewer.save,
+    const actions = { readPlan: data => viewer.analyze(data, pack), saveReceipt: viewer.save,
       workedExample: () => example.toString('base64') }
     if (extension) {
       Object.assign(actions, extension.actions)
       let latest
       actions.readPlan=async data=>{
         latest=null
-        const result=await viewer.analyze(data)
-        if (data.links?.some?.(v=>v!=null)) {
-          const {jobs}=JSON.parse(result.json)
-          latest={token:result.token,items:extension.evidence(data.links,jobs.map(j=>j.sha256),jobs)}
-        }
-        return pack(result)
+        return viewer.analyze(data, result => {
+          if (data.links?.some?.(v=>v!=null)) {
+            const { jobs } = result.report
+            latest={token:result.token,items:extension.evidence(data.links,jobs.map(j=>j.sha256),jobs,result.wire)}
+            return {...pack(result),receiptSha256:createHash('sha256').update(result.wire).digest('hex')}
+          }
+          return pack(result)
+        })
       }
       actions.saveReceipt=async token=>{
         const attached=latest?.token===token && latest.items
@@ -163,6 +168,7 @@ export async function openWindow({
       })
     }
     page.on('close', () => {extension?.actions.cancelAdvice?.();void browser.close()})
+    if (extension) browser.on('disconnected',extension.dispose)
     if (extension?.actions.cancelAdvice) browser.on('disconnected',extension.actions.cancelAdvice)
     await page.addInitScript(({ studies, titles, initial, capabilities }) => {
       window.kesshoStudies = studies

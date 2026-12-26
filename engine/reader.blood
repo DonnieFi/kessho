@@ -1,9 +1,9 @@
 namespace kessho
 
-pub const INPUT_MAX: u64 = 8388608
+pub const INPUT_MAX: u64 = 16777216
 pub const LINE_MAX: u64 = 4096
-pub const LINES_MAX: u64 = 250000
-pub const MOVES_MAX: u64 = 100000
+pub const LINES_MAX: u64 = 500000
+pub const MOVES_MAX: u64 = 250000
 pub const EVENT_MAX: u64 = 4096
 pub const DEPTH_MAX: u64 = 16
 pub const ISSUES_MAX: u64 = 128

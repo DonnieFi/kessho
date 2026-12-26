@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { throughLine } from '../workbench/ui/motion.js'
-import { project, seek, visibleLayer } from '../workbench/ui/projection.js'
+import { address, project, seek, visibleLayer } from '../workbench/ui/projection.js'
 
 const resolve = createRequire(process.env.TEAR_ROOT
   ? join(process.env.TEAR_ROOT, 'package.json') : import.meta.url).resolve
@@ -74,3 +74,28 @@ propTest('arbitrary layer sweeps keep original lines and intervening unlayered p
       assert.equal(throughLine(view.paths, line - 1), i, 'cursor excludes later paths')
     }
   }).example([[1], false]))
+
+// Binary search must resolve the exact instruction, including E-only rows
+// with no drawable strand and gaps between motions. Shift identities well
+// beyond the previous line cap without allocating a huge input per trial.
+propTest('late source jumps never snap to a neighbouring move or path',
+  { seed: 4264, maxRuns: 128 },
+  property(gen.array(gen.int({ min: 0, max: 2 }), { minLength: 1, maxLength: 64 }), rows => {
+    const start = 500001 - rows.length
+    const moves = [], paths = []
+    rows.forEach((kind, i) => {
+      if (!kind) return
+      const m = { line: start+i, layer: 0 }
+      moves.push(m)
+      if (kind === 2) paths.push({ m, trace: true })
+    })
+    const job = { moves, layers: [], selections: [], issues: [], branches: [], facts: [] }
+    const d = { job, paths, scope: 'plate', source: { length: 500000 } }
+    for (let i=rows.length-1; i>=0; i--) {
+      const line = start+i
+      address(d, line)
+      assert.equal(d.pick.item.line, line)
+      assert.equal(d.pick.type, rows[i] ? 'path' : 'source')
+      assert.equal(d.focus, paths.find(p => p.m.line === line) || null)
+    }
+  }))

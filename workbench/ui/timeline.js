@@ -35,7 +35,7 @@ export function timeline(s) {
     select('Layer playback speed', String(s.tempo), [.5,1,2,4].map(n => [String(n),n+'×']),
       value => { s.tempo = +value }), replay, span('grow'),
     button('Explain layer advances', d.positive?s.info:s.ledger, { class: 'chart-label' },
-      d.positive?'Positive E segments per layer':j.advances_known ? 'Explicit advance per layer' : 'Supported terms only · incomplete'))
+      d.positive?'Positive E paths per layer':j.advances_known ? 'Explicit advance per layer' : 'Supported terms only · incomplete'))
   const slider = el('input', { type: 'range', min: 0, max: n-1, step: 1, value: Math.max(i, 0),
     'aria-label': 'Layer scrubber ' + letter(s.active), 'aria-valuetext': title.textContent + ' · ' + mm(layer(d)?.z_nm),
     oninput: e => s.seek(+e.target.value, true) })

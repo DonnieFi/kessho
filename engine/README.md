@@ -39,7 +39,7 @@ unqualified examples, not evidence of a supported printer.
 
 These are tested combinations, not blanket firmware compatibility. In the
 Cura Ender-3 example the start-comment is a hint, not hardware evidence.
-Accepted foreign profiles use `rules: exports/1` and include `import_slicer`
+Accepted foreign profiles use `rules: exports/1` (or `exports/2` with resolved arcs) and include `import_slicer`
 and `import_printer` facts; line 0 on the latter means operator assumption.
 Rejected inputs also use the export envelope, marked invalid per side
 without inventing an accepted profile. Legacy ElegooSlicer CC2 receipts
@@ -71,9 +71,11 @@ fresh material, mass estimates, prices and their derived deltas.
 Firmware flags and AMS blocks stay unresolved. Unsupported arcs and
 startup routines leave gaps in geometry and motion estimates. The
 tested comparisons used single-material exports with arc fitting off.
-Some support moves still contained G2/G3. After explicit G17, a qualified
-absolute XY endpoint can anchor the next straight segment. The curve and
-its material contribution remain unknown.
+Some support moves still contained G2/G3. After explicit G17, the reader
+can resolve [qualified XY curves](../docs/receipt.md#p1s-curves-and-commanded-e)
+with signed sweep, source line and one E term. The CLI shows derived
+positive and negative E subtotals across marked layers. These include
+primes and possible recovery. Unresolved terms stay out.
 
 The exact `printer_model = ENDER3BLTOUCH` declaration qualifies only with
 PrusaSlicer 2.9.2 and Marlin. A bare G29 on that profile leaves position
@@ -106,7 +108,7 @@ configuration block. Commands retain the 4096-byte limit. Templates are never ru
 Griffin machine priming is not explicit E. Missing T1 origin, unknown
 material or missing prices must not become zero. Compare declared times
 and resolved commands as written plans, not measured outcomes or a ranking.
-The `exports/1` envelope names the accounting model for each side.
+The export envelope names the accounting model for each side.
 If the models differ (CC2, P1S, single-tool Marlin or Griffin), it preserves
 the individual jobs and comparable slicer declarations. It does not
 subtract derived material, tool, price or mass, or attempt to link
@@ -130,8 +132,8 @@ accounting rules and limits: [receipt](../docs/receipt.md).
 Read-only local regular file, final path component must not be a symlink. Use
 a trusted input directory or a pipe; this CLI is not a filesystem sandbox
 for a hostile caller. The file's **contents** are untrusted. Reads are capped
-at 64 KiB each; 8 MiB per file, 4096 bytes per line except the inert
-comments described above, 250,000 lines. Buffer
+at 64 KiB each; 16 MiB per file, 4096 bytes per line except the inert
+comments described above, 500,000 lines and 250,000 moves. Buffer
 one bounded stream for hashing, validity and the late profile footer. Reject
 binary/control data, oversized records and invalid UTF-8. No container,
 checksum dialect, packed command or expression evaluation. See

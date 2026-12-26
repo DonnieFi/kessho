@@ -312,7 +312,7 @@ def slice_target(target, layer, infill, support):
     raw = read_file(output / "effective.json", MIB)
     actual = json.loads(raw)
     options = resolved(target, stock, overrides, actual)
-    program = read_file(output / "plate_1.gcode", 8*MIB)
+    program = read_file(output / "plate_1.gcode", 16*MIB)
     project = output / "project.3mf"
     bundle = read_file(project, 16*MIB)
     verify_project(bundle, program, actual, original, triangles, dimensions)

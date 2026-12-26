@@ -62,6 +62,8 @@ node workbench/host.mjs --studio --vortex --preset .local/ender3.ini
 
 ## Slicer support
 
+**Keep a design history.** In **Prepare**, open **Projects** to save a pose, branch it and reopen earlier slices. The [project guide](docs/projects.md) covers revisions, manual print observations and private backups.
+
 **Compare two slicers on one part.** After the [desktop setup](docs/setup.md), install the optional engines once and launch Studio.
 
 ```sh
@@ -70,6 +72,8 @@ tools/studio
 ```
 
 Open an STL, choose **Centauri Carbon 2** or **Bambu Lab P1S**, then **Slice & compare**. Both external programs receive the same posed mesh, layer height, infill and supports choice. Studio opens the two exports side by side. Select **Overlay layer paths** to see where the toolpaths diverge at the same height. Use **Compare slicer settings** to see which profile defaults differed. The [walkthrough and results](docs/slicer-comparison.md) show what changed on Vortex 42.
+
+**Compare several setups.** Choose **Slicer matrix** in **Prepare** to run up to three setups across both printers. Sort the estimates, choose any two rows and inspect their differences in 3D. The [matrix guide](docs/matrix.md) includes all twelve results for one example and explains how to save them.
 
 | Slicer | Tested G-code imports | Slice an STL inside Kessho |
 | :--- | :--- | :--- |

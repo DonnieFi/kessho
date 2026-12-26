@@ -1,3 +1,4 @@
+import { exportBytes, exportMiB } from './limits.js'
 import { $, el, box, span, text, mono, glyph, button, iconButton, notice, dialog, letter, tool } from './dom.js'
 import { address, choose, current, home, layer, project, seek, valid, visibleLayer } from './projection.js'
 import { trail, reveal, clock } from './motion.js'
@@ -284,6 +285,7 @@ async function analyze(items, tower = s.tower, rate = s.rate, active = s.active,
         return false
       }
     }
+    for (const item of items) if (item.link) item.receiptSha256??=result.receiptSha256
     Object.assign(s, { docs, token: result.token, inputs: items, report, tower, rate,
       mode, active: Math.min(active, docs.length - 1), paired: false, aligned: false })
     if (s.mode === 'compare') {
@@ -308,7 +310,7 @@ async function importFiles(files, index) {
     return studio.openFile(files[0])
   }
   if (files.length > 2) return notice('Choose one or two plain G-code exports.')
-  if (files.some(f => f.size > 8 * 1024 ** 2)) return notice('File too large. Maximum 8 MiB per export.')
+  if (files.some(f => f.size > exportBytes)) return notice(`File too large. Maximum ${exportMiB} MiB per export.`)
   try {
     const batch = await Promise.all(files.map(async f => ({
       name: f.name.replace(/\.(?:gcode|txt|gco)$/i, '').slice(0,64) || 'Export',
@@ -384,7 +386,7 @@ function header() {
   }
   if (!preparing) $('#project').replaceChildren(glyph('cube'), text(s.docs.length === 2 ? 'Paired exports' :
     doc()?.sample ? 'Synthetic' : doc() ? doc().name : 'Import'), glyph('down', 14))
-  $('#project').title=preparing?'Open a new STL':'Import one or two plain G-code exports'
+  $('#project').title=preparing?'Local projects':'Import one or two plain G-code exports'
   if (!preparing) $('#project').onclick = () => open()
   const screens = [['cube','Prepare'], ['layers','Inspect'], ['compare','Compare'], ['workshop','Workshop']]
   $('nav').replaceChildren(...screens.map(([icon,name]) => {
@@ -588,7 +590,7 @@ function refresh(keepRange = false, local = false) {
     const link=s.inputs[s.active]?.link
     if (link && studio && valid(d)) $('#rail').prepend(box('sliceActions',
       button('Ask about this slice',()=>studio.askAbout(link),{class:'askSlice'},glyph('spark',15),'Ask'),
-      button('Save G-code',()=>studio.copyExport(),{disabled:!s.token},glyph('export',15),'Save G-code'),
+      s.inputs[s.active].archived?span('muted','Archive · review only'):button('Save G-code',()=>studio.copyExport(),{disabled:!s.token},glyph('export',15),'Save G-code'),
       s.inputs[s.active].projectSha256?button('Save 3MF',()=>studio.copyExport(true),{disabled:!s.token},
         glyph('export',15),'Save 3MF'):null))
   }

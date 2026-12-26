@@ -179,6 +179,7 @@ pub fn declarations(text: str, details: bool, mut job: Job) {
     let config = false
     let prusa_config = false
     let studio = false
+    let candidates: u64 = 0
     while at < text.len() {
         let start = at
         let end = std.bytes.next_line(text, mut at)
@@ -213,6 +214,8 @@ pub fn declarations(text: str, details: bool, mut job: Job) {
             }
             if !studio || !studio_fact(comment,line,mut job) { declaration(comment, line, mut job) }
             if job.state == "invalid" { return }
+        } else if row.starts_with("G") {
+            candidates += 1
         } else if !config && row.starts_with("SET_CONDITION") {
             let code = opcode(row)
             if code == "SET_CONDITION" { depth += 1 }
@@ -224,6 +227,10 @@ pub fn declarations(text: str, details: bool, mut job: Job) {
             } else if (code == "M623" || code == "M621") && vendor_depth > 0 { vendor_depth -= 1 }
         }
     }
+    // Reuse the footer pass to size the largest ledger once. This is only
+    // a capacity hint from bounded rows, never a declared count or a test
+    // of whether a command contributes motion. linear still enforces the cap.
+    job.moves = Vec.with_capacity<Motion>(std.num.min(candidates, MOVES_MAX))
     job.declared_s = duration(fact(job, "normal_time"))
     job.declared_changes = index_value(fact(job, "changes"), 1000000)
     job.declared_micro_g = decimal(fact(job, "total_g"))

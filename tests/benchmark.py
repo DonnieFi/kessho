@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from statistics import median
 import subprocess
+import argparse
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
@@ -52,9 +53,12 @@ def verify(row, folder):
     assert j["changes"] == 0 and not j["issues"]
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--large", action="store_true", help="measure the 250,000-move boundary")
+counts = [250000] if parser.parse_args().large else [1024, 99000]
 with TemporaryDirectory(dir="build") as tmp:
     root = Path(tmp)
-    rows = [run(n, root) for n in [1024, 99000]]
+    rows = [run(n, root) for n in counts]
     for row in rows:
         verify(row, root)
     print(json.dumps(dict(binary=digest(Path("build/kessho")), cases=rows), indent=2))

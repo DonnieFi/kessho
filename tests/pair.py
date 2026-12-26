@@ -35,3 +35,15 @@ with TemporaryDirectory() as folder:
     assert broken["comparison"]["changes"] is None and broken["jobs"][0]["advance_nm"] == 3250000
     assert left == a.read_bytes() and right == b.read_bytes()
 print("comparison: order, zero, identical, invalid peer, file/pipe/framed parity")
+
+# Framed stdin keeps a usable side when the other exceeds a resource cap.
+peer = b"T0\nM83\n;TYPE:Support\n" + b"G1 E.1\n"*250001
+wire = call(["--json", "--pair-stdin", str(len(peer))], peer+right, 2)
+report = json.loads(wire)
+bad, good = report["jobs"]
+assert bad["issues"][-1]["code"] == "move-limit" and bad["issues"][-1]["line"] == 250004
+assert not bad["moves"] and not bad["advances_known"] and good["advance_nm"] == 3250000
+assert report["comparison"]["advance_nm"] is None
+wire = call(["--json", "--pair-stdin", str(len(right))], right + b"x"*((16 << 20)+1), 2)
+good, bad = json.loads(wire)["jobs"]
+assert good["advance_nm"] == 3250000 and bad["state"] == "invalid" and not bad["sha256"]

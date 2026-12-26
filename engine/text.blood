@@ -22,10 +22,17 @@ priv fn summary(j: Job, mut out: str) {
     }
     let changes = if j.changes_known { "${j.changes}" } else { "unknown" }
     out.push("Plan: $changes logical changes, ${j.layers.len()} layers, ${j.moves.len()} moves; tower: ${j.tower_basis}\n")
-    let status = if j.advances_known { "derived" } else { "partial; total unknown" }
-    out.push("Explicit advance ($status) ${mm(j.advance_nm)} mm: part ${mm(j.part_nm)}, support ${mm(j.support_nm)}, tower ${mm(j.tower_nm)}, other ${mm(j.other_nm)}, unclassified ${mm(j.unclassified_nm)}\n")
-    let labels = if j.requests_known { "written only" } else { "incomplete" }
-    out.push("M6211 ($labels, not additive): load ${mm(j.load_nm)}, change ${mm(j.change_nm)}, repeat ${mm(j.repeat_nm)} mm\n")
+    if j.marked_e is .Some(e) {
+        out.push("Derived marked E L${e.first}–${e.last}: positive ${mm(e.positive_nm)} mm (includes ${e.arc_count} arcs, ${mm(e.arc_positive_nm)} mm), negative magnitude ${mm(e.negative_magnitude_nm)} mm. Supported commands only. Recovery and fresh material unknown.\n")
+    }
+    if fact(j,"import_printer") == "p1s" {
+        out.push("Explicit advance and channel requests unknown.\n")
+    } else {
+        let status = if j.advances_known { "derived" } else { "partial; total unknown" }
+        out.push("Explicit advance ($status) ${mm(j.advance_nm)} mm: part ${mm(j.part_nm)}, support ${mm(j.support_nm)}, tower ${mm(j.tower_nm)}, other ${mm(j.other_nm)}, unclassified ${mm(j.unclassified_nm)}\n")
+        let labels = if j.requests_known { "written only" } else { "incomplete" }
+        out.push("M6211 ($labels, not additive): load ${mm(j.load_nm)}, change ${mm(j.change_nm)}, repeat ${mm(j.repeat_nm)} mm\n")
+    }
     out.push("Estimated explicit advance: ${quantity(j.estimated_g)} g; price ${quantity(j.priced)} ${j.currency} (${j.pricing})\n")
     for t in j.tools {
         if !t.debt_known {

@@ -1,9 +1,13 @@
+import { exportBytes } from './ui/limits.js'
 // Opt-in support for the prepared-model workflow. The desktop launcher supplies
 // the reviewed profile and optional generated model, never the browser or chat.
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkedPlan, preview, settings, round } from './ui/plan.js'
+import { projectStore, captureReceipt } from './projects.mjs'
+import { historyLimit, sliceFacts, checkedPlan, preview, settings, round } from './ui/plan.js'
+import { session } from './bridge.mjs'
+import { importReason } from './ui/imports.js'
 import { parseSTL, writeSTL } from './ui/mesh.js'
 import { localAdvisor, model } from './assistant.mjs'
 import { hasPreviewPath } from './ui/projection.js'
@@ -36,7 +40,8 @@ export function desktop({preset,example,ai=false,slicers=false},directory) {
   let busy=false
   const pending=new Map()
   const transfers=new Map()
-  const actions={}
+  const archived=new Map()
+  const actions=projectStore(directory,{transfers,materialize,preset,archived})
   if (example) actions.exampleMesh=()=>example.toString('base64')
   if (ai) {
     actions.localAdvice=localAdvisor()
@@ -53,7 +58,11 @@ export function desktop({preset,example,ai=false,slicers=false},directory) {
     await save(name,bytes)
     return {name,sha256:manifest.posedSha256}
   }
-  if (allowed.length) actions.slicePlate=async input=>{
+  if (allowed.length) {
+    actions.slicePlate=input=>slice(input,false)
+    if (slicers) actions.sliceMatrixRow=input=>slice(input,true)
+  }
+  async function slice(input,matrix) {
     if (busy) throw Error('A slice is already running.')
     const id=!slicers && input.target===undefined ? ender.id : input.target
     const target=allowed.find(item=>item.id===id)
@@ -66,7 +75,7 @@ export function desktop({preset,example,ai=false,slicers=false},directory) {
       const {gcode,project,manifest:adapter}=target===ender
         ? await sliceModel(bytes,options,preset)
         : await sliceExternal(bytes,options,id)
-      if (!Buffer.isBuffer(gcode) || !gcode.length || gcode.length>limit) throw Error('Slice outside the analysis limit.')
+      if (!Buffer.isBuffer(gcode) || !gcode.length || gcode.length>exportBytes) throw Error('Slice outside the analysis limit.')
       const sha256=digest(gcode)
       const transfer={...manifest,gcodeSha256:sha256,adapter}
       const link=randomUUID()
@@ -74,8 +83,24 @@ export function desktop({preset,example,ai=false,slicers=false},directory) {
       // bytes on both sides can make a newly analyzed pair exportable.
       pending.set(link,{transfer,gcode,project})
       if (pending.size>2) pending.delete(pending.keys().next().value)
-      return {bytes:gcode.toString('base64'),sha256,link,target:id,
+      const result={bytes:gcode.toString('base64'),sha256,link,target:id,
         settings:adapter.settings,projectSha256:adapter.project?.sha256}
+      if (!matrix) return result
+
+      // Each row stands alone. A short-lived native session leaves the open
+      // A/B receipt untouched and keeps large motion arrays out of the grid.
+      try {
+        return await session(directory,{processDetails:true}).analyze({
+          inputs:[result.bytes],profiles:[{slicer:target.slicer,printer:target.printer}]
+        },({wire,report:{jobs}})=>{
+          evidence([link],[sha256],jobs,wire)
+          const accepted=transfers.get(link)
+          if (!accepted)
+            throw Error(importReason(jobs[0]) || 'No supported preview paths. Check the model and analysis limits.')
+          return {...result,facts:accepted.facts,receiptSha256:accepted.receipt.sha256,plan:manifest.plan,
+            sourceSha256:manifest.sourceSha256,posedSha256:manifest.posedSha256}
+        })
+      } finally {pending.delete(link)}
     } finally { busy=false }
   }
 
@@ -94,23 +119,40 @@ export function desktop({preset,example,ai=false,slicers=false},directory) {
   actions.exportSlice=saveArtifact(false)
   if (slicers) actions.exportProject=saveArtifact(true)
 
-  function evidence(links,hashes,jobs) {
+  function evidence(links,hashes,jobs,json) {
     if (!Array.isArray(links) || links.length!==hashes.length) throw Error('Source identity mismatch.')
     const items=links.map((link,i)=>{
       if (link==null) return null
-      const t=(pending.get(link) ?? transfers.get(link))?.transfer
+      // An archived link can describe its bytes to a newly verified report.
+      // Only pending live slices may become exportable below.
+      const saved=archived.get(link)
+      const t=(pending.get(link) ?? transfers.get(link) ?? saved)?.transfer
       if (!t || t.gcodeSha256!==hashes[i]) throw Error('Stale transfer. Slice this pose again.')
+      if (saved) {
+        if (!json || jobs?.[i]?.sha256!==hashes[i]) throw Error('Stale archived input.')
+        return {...t,archived:true,originalReceiptSha256:saved.receipt.sha256}
+      }
       return t
     })
     const usable=jobs?.length===links.length && jobs.every((job,i)=>job.sha256===hashes[i] &&
       job.state!=='invalid' && job.layers.length && hasPreviewPath(job))
-    for (const link of links) {
+    let receipt
+    for (const [index,link] of links.entries()) {
       const item=pending.get(link)
       if (!item) continue
       pending.delete(link)
       if (usable) {
+        if (json) {
+          receipt??=captureReceipt(json)
+          item.receipt=receipt
+          item.facts=sliceFacts(jobs[index])
+        }
         transfers.set(link,item)
-        if (transfers.size>8) transfers.delete(transfers.keys().next().value)
+        if (transfers.size>2*historyLimit) {
+          const [old,removed]=transfers.entries().next().value
+          transfers.delete(old)
+          if (![...transfers.values()].some(v=>v.receipt===removed.receipt)) removed.receipt?.close?.()
+        }
       }
     }
     return items
@@ -121,5 +163,9 @@ export function desktop({preset,example,ai=false,slicers=false},directory) {
     await save(name,json)
     return name
   }
-  return {config,actions,evidence,companion}
+  function dispose() {
+    for (const item of transfers.values()) item.receipt?.close?.()
+    transfers.clear()
+  }
+  return {config,actions,evidence,companion,dispose}
 }

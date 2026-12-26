@@ -25,8 +25,29 @@ pub struct Issue {
     pub affects: str,
 }
 
+@derive(std.Json, Eq, Copy)
+pub struct CommandE {
+    pub first: u64,
+    pub last: u64,
+    pub positive_nm: i64 = 0,
+    pub negative_magnitude_nm: i64 = 0,
+    pub first_arc: u64 = 0,
+    pub arc_count: u64 = 0,
+    pub arc_positive_nm: i64 = 0,
+}
+
+@derive(std.Json, Copy)
+pub struct PlanarArc {
+    pub i_nm: i64,
+    pub j_nm: i64,
+    pub sweep_rad: f64,
+    pub pieces: u64,
+}
+
 @derive(std.Json, Eq)
 pub struct Layer {
+    @std.Json(omit_empty)
+    pub marked_e: Option<CommandE> = .None,
     pub id: u64,
     pub line: u64,
     pub z_nm: Option<i64> = .None,
@@ -59,6 +80,8 @@ pub struct SelectionEvent {
 
 @derive(std.Json)
 pub struct Motion {
+    @std.Json(omit_empty)
+    pub arc: Option<PlanarArc> = .None,
     pub line: u64,
     pub layer: u64,
     pub branch: u64,
@@ -121,6 +144,8 @@ pub struct Target {
 
 @derive(std.Json)
 pub struct Job {
+    @std.Json(omit_empty)
+    pub marked_e: Option<CommandE> = .None,
     pub sha256: str,
     pub byte_count: u64,
     pub lines: u64 = 0,

@@ -9,7 +9,9 @@ pub struct Axis {
 pub struct State {
     pub cura: bool = false,
     pub prusa: bool = false,
+    pub arc_pieces: u64 = 0,
     pub p1s: bool = false,
+    pub foreign_ij: bool = false,
     pub p1s_xy: bool = false,
     pub p1s_noted_e_arc: bool = false,
     pub griffin: bool = false,
@@ -162,10 +164,17 @@ priv fn depositing_xy(event: Motion, slot: Option<u64>, job: Job) -> bool {
 }
 
 pub fn linear(p: AxisWords, line: u64, mut s: State, mut job: Job) {
+    movement(p, .None, line, mut s, mut job)
+}
+
+priv fn movement(p: AxisWords, curve: Option<PlanarArc>, line: u64, mut s: State, mut job: Job) {
     if p.f.is_some() { s.feed = p.f }
     let xyz = p.x.is_some() || p.y.is_some() || p.z.is_some()
     if !xyz && p.e.is_none() { return }
     if job.moves.len() >= MOVES_MAX {
+        // A truncated timeline cannot support inspection. Keep the digest
+        // and fatal line, without serializing a huge unusable prefix.
+        job.moves = []
         invalid(mut job, line, "move-limit")
         return
     }
@@ -207,7 +216,7 @@ pub fn linear(p: AxisWords, line: u64, mut s: State, mut job: Job) {
     let feature = if s.tower != 0 { "Prime tower" } else { s.cursor.feature.clone() }
     let tool = active(s, job)
     let event = Motion {
-        line, tool, xyz, layer: s.cursor.layer, branch: s.branch, feature,
+        arc: curve, line, tool, xyz, layer: s.cursor.layer, branch: s.branch, feature,
         feature_line: if s.tower != 0 { s.tower } else { s.cursor.feature_line },
         object_line: s.cursor.object_line, flush_line: s.cursor.flush_line,
         from_nm: start, to_nm: finish, feed_nm_min: s.feed, e_nm: delta,
@@ -219,6 +228,11 @@ pub fn linear(p: AxisWords, line: u64, mut s: State, mut job: Job) {
         !depositing_xy(event,s.slot,job) {
         event.feature = "Unknown"
         event.feature_line = 0
+    }
+    if s.p1s && event.layer != 0 && !job.layers.is_empty() {
+        let last = job.layers.len()-1
+        command_e(event,mut job.layers[last].marked_e)
+        command_e(event,mut job.marked_e)
     }
     account(mut event, s.slot, mut job)
     // Cura doesn't guarantee a Z comment. Cite the first depositing motion
@@ -263,9 +277,20 @@ pub fn lose_units(mut s: State, mut job: Job) {
 }
 
 pub fn arc(code: str, args: str, line: u64, mut s: State, mut job: Job) {
-    if p1s_arc_end(args,s) is .Some(p) {
-        s.x.pos = .Some(p.x)
-        s.y.pos = .Some(p.y)
+    if p1s_arc(args,code == "G2",s) is .Some(p) {
+        if s.arc_pieces + p.curve.pieces <= 40000 {
+            s.arc_pieces += p.curve.pieces
+            movement(p.axes,.Some(p.curve),line,mut s,mut job)
+            return
+        }
+        issue(mut job,line,"arc-piece-limit",code,"geometry, material, time")
+    }
+    // A rejected curve loses its endpoint, not the commanded G92
+    // coordinate frame. A subsequent absolute move still uses that frame.
+    if s.p1s {
+        s.x.pos = .None
+        s.y.pos = .None
+        s.z.pos = .None
     } else { lose_position(mut s) }
     s.feed = .None
     let e = args.contains("E") || args.contains("e")

@@ -1,6 +1,8 @@
 // A plan is a value. Local UI, desktop host and optional agent tools use this
 // same contract. Never deserialize a transformation matrix or slicer arguments.
 import { poseMesh } from './mesh.js'
+export const historyLimit=16
+export const revisionLimit=512
 export const axes = ['X', 'Y', 'Z']
 export const initialPlan = () => ({ rotation: [0,0,0], scale: 1, layer: 0.2, infill: 15, support: false })
 export const layers = [0.15,0.2,0.25]

@@ -1,7 +1,10 @@
 import { $,el,box,span,row,section,text,mono,select,button,iconButton,glyph,notice,dialog } from './dom.js'
-import { parseSTL } from './mesh.js'
+import { projectMenu } from './projects.js'
+import { parseSTL,writeSTL } from './mesh.js'
 import { initialPlan,checkedPlan,preview,summary,propose,same,mm3,round,compactTime,axes,layers,fills,sliceFacts,
-  settings,setupIssue,fits } from './plan.js'
+  settings,setupIssue,fits,historyLimit } from './plan.js'
+import { recent,samePose } from './matrix.js'
+import { openMatrix } from './matrix-dialog.js'
 import { mountChat } from './chat.js'
 import { plate } from './plate.js'
 
@@ -25,14 +28,18 @@ export function prepare(main) {
   document.body.append(input)
   $('.actions').append(sliceBtn)
   let model, revision=0, plan=initialPlan(), view, chart, shown, history=[], future=[], results=[], ordinal=0, inFlight=false
-  const matches=(r,p,t)=>r.target===t && same(r.plan,p)
+  const matches=(r,p,t)=>!r.stale && r.target===t && same(r.plan,p)
+  let lastMatrix
   const matching=p=>results.find(r=>matches(r,p,target))
   const selected=()=>matching(plan)
+  const retained=(f,i)=>!f.stale && f.modelSha===model.sourceSha256 &&
+    results.some(v=>v.link===f.link && v.sha256===state.docs[i]?.job.sha256) &&
+    state.docs[i]?.job.state!=='invalid'
   // Only host-linked slices from this mesh qualify. Identical declarations
   // on two imports would not establish model identity or a shared pose.
   function comparison() {
     if (!model || !state.token || !state.report?.comparison || state.inputs.length!==2 ||
-        !state.inputs.every((f,i)=>f.link && f.modelSha===model.sourceSha256 && f.plan &&
+        !state.inputs.every((f,i)=>f.link && !f.stale && f.modelSha===model.sourceSha256 && f.plan &&
           f.sha256===state.docs[i]?.job.sha256 && state.docs[i].job.state!=='invalid')) return null
     const [a,b]=state.inputs.map((f,i)=>({target:f.target,plan:f.plan,settings:f.settings,
       slice:sliceFacts(state.docs[i].job)}))
@@ -47,7 +54,8 @@ export function prepare(main) {
     const slot=entry?state.inputs.findIndex(f=>f.link===entry.link):-1
     const facts=slot<0?entry?.facts:sliceFacts(state.docs[slot].job)
     return {mesh:model.mesh, sourceSha256:model.sourceSha256, revision, target,
-      comparison:slot<0?null:comparison(),facts:summary(model.mesh,plan,view,facts,target)}
+      comparison:slot<0 || !state.inputs.every(retained)?null:comparison(),
+      facts:summary(model.mesh,plan,view,facts,target)}
   }
   const busy=()=>inFlight||state.busy
   const chat=mountChat({current,busy,matching,previous:()=>history.at(-1)?.plan,
@@ -57,16 +65,42 @@ export function prepare(main) {
   function bundle() {
     return {sourceSha256:model.sourceSha256, data:model.raw.toBase64(), plan}
   }
+  const projects=projectMenu({snapshot:()=>({model,target,results,bundle}),busy,wait,paint,chooseFile,restore,inspect:inspectBatch})
+  async function restore(doc) {
+    const raw=Uint8Array.fromBase64(doc.data)
+    const mesh=parseSTL(raw)
+    const next=checkedPlan(doc.plan)
+    const find=id=>targets.find(t=>t.id===id)
+    const chosen=find(doc.target)??targets[0]
+    const ready=preview(mesh,next,chosen)
+    const rows=doc.entries.map(r=>{
+      const t=find(r.target)
+      const stale=r.stale||(!t&&(targets.length>0||r.target!=='prusa-ender3'))
+      const name=(t?t.slicerName+' · ':stale?r.target+' · ':'')+r.plan.layer.toFixed(2)+' mm · #'+r.number
+      return {...r,stale,name,target:t}
+    })
+    stop()
+    release()
+    model={raw,mesh,sourceSha256:doc.sourceSha256,name:doc.modelName}
+    plan=next;view=ready;target=chosen;otherId=undefined
+    revision++;history=[];future=[];results=rows;ordinal=Math.max(0,...rows.map(r=>r.number))
+    lastMatrix=null
+    Object.assign(state,{mode:'prepare',docs:[],inputs:[],token:null,report:null,active:0})
+    chat.reset()
+    render()
+    if ((chosen?.id??'prusa-ender3')!==doc.target) notice('Saved target unavailable. Open with the original slicer setup to restore it.')
+    else if (rows.some(r=>r.stale)) notice('Some saved setups changed. Historical slices remain in the project log.')
+  }
   function lock() {
     // The progress overlay blocks the pointer. Also lock the keyboard and
     // native selectors until all pending reads have committed or failed.
     const flag=busy()
     for (const node of document.querySelectorAll('header,main,footer')) node.inert=flag
-    for (const node of document.querySelectorAll('.preparing #rail select,.preparing .pairStart')) {
+    for (const node of document.querySelectorAll('.preparing #rail select,.preparing .pairStart,.preparing .matrixStart')) {
       if (flag && !node.disabled) {node.dataset.paused='true';node.disabled=true}
       else if (!flag && node.dataset.paused) {delete node.dataset.paused;node.disabled=false}
     }
-    if (active()) sliceBtn.disabled=flag||!!model&&!!blocked(target)
+    if (active()) sliceBtn.disabled=flag||!!model&&!selected()&&!!blocked(target)
   }
   function wait(flag,caption='') {
     inFlight=flag
@@ -79,7 +113,7 @@ export function prepare(main) {
     chart?.dispose()
     chart=null;shown=null
   }
-  async function load(file) {
+  async function load(file,revisionOfProject=false) {
     if (!file||busy()) return
     if (!/\.stl$/i.test(file.name) || file.size>8*1024**2)
       return notice('Choose one binary or ASCII STL up to 8 MiB.')
@@ -92,9 +126,11 @@ export function prepare(main) {
       const ready=preview(mesh,next,target)
       stop()
       release()
-      model={raw,sourceSha256,mesh,name:cleanName(file.name)}
+      projects.reset(revisionOfProject?projects.head():undefined)
+      projects.changed()
+      model={raw,sourceSha256,mesh,name:cleanName(file.name).trim()||'Model.stl'}
       plan=next;view=ready
-      revision++;history=[];future=[];results=[];ordinal=0
+      revision++;history=[];future=[];results=[];ordinal=0;lastMatrix=null
       // A fresh mesh is never silently paired with an old toolpath.
       Object.assign(state,{mode:'prepare',docs:[],inputs:[],token:null,report:null,active:0})
       chat.reset()
@@ -105,7 +141,8 @@ export function prepare(main) {
   }
   function openFile(file) {
     if (model) {
-      const d=dialog('Replace the model?',el('p',{},'This clears the current pose history, chat and in-memory slices. Your source files and saved reports stay on disk.'),
+      const d=dialog('Replace the model?',el('p',{},'This clears unsaved edits, slices and chat. Saved revisions stay on disk. Replace model starts a new project.'),
+        projects.head()?button('New design revision',()=>{d.close();void load(file,true)},{class:'secondary'}):null,
         button('Replace model',()=>{d.close();void load(file)},{class:'primary'}))
     } else void load(file)
   }
@@ -135,6 +172,7 @@ export function prepare(main) {
         if (how==='redo') future.pop()
         else future=[]
       }
+      projects.changed()
       plan=checked;view=nextView;target=to;revision++
       chat.changed(how==='undo'?'Reverted to the previous settings.':how==='redo'?'Restored this change.':null)
       paint()
@@ -160,13 +198,24 @@ export function prepare(main) {
   }
   async function inspectBatch(batch,mode,slot) {
     if (state.busy) return false
-    const items=batch.map(({name,bytes,link,plan,target,sha256,projectSha256,settings})=>
-      ({name,bytes,link,plan,target,sha256,projectSha256,settings,modelSha:model.sourceSha256}))
+    const items=batch.map(({name,bytes,link,plan,target,sha256,projectSha256,settings,stale,archived,receiptSha256})=>
+      ({name,bytes,link,plan,target,sha256,projectSha256,settings,stale,archived,receiptSha256,modelSha:model.sourceSha256}))
+    if (items.some(f=>f.archived)) {
+      const alreadyBusy=inFlight
+      if (!alreadyBusy) wait(true,'Checking saved toolpaths…')
+      try {
+        for (const f of items) if (f.archived)
+          f.bytes=Uint8Array.fromBase64(await window.readProjectSlice(f.link))
+      } catch {
+        notice('Saved toolpath unavailable. Check the project files.')
+        return false
+      } finally {if (!alreadyBusy) wait(false)}
+    }
     if (!await analyze(items,'profile',state.rate,slot,mode)) return false
-    batch.forEach((r,i)=>{r.facts=sliceFacts(state.docs[i].job)})
+    batch.forEach((r,i)=>{r.receiptSha256??=items[i].receiptSha256;r.facts=sliceFacts(state.docs[i].job)})
     return true
   }
-  function inspectEntry(entry,compare=false,peer=results.find(r=>r!==entry)) {
+  function inspectEntry(entry,compare=false,peer=results.find(r=>r!==entry&&!r.stale)) {
     return inspectBatch(peer?[peer,entry]:[entry],compare&&peer?'compare':'inspect',peer?1:0)
   }
   function blocked(t) {
@@ -175,7 +224,7 @@ export function prepare(main) {
     return setupIssue(plan,t)
   }
   function slice() {
-    if (!model || busy() || blocked(target)) return
+    if (!model || busy()) return
     const previous=selected()
     if (previous) return inspectEntry(previous)
     return run([target])
@@ -203,16 +252,80 @@ export function prepare(main) {
       }
       document.body.dataset.operation='Reading toolpaths in Blood…'
       const ok=pair?await inspectBatch(entries,'compare',0):await inspectEntry(entries[0])
-      if (!ok) return
+      if (!ok) {
+        projects.failed(batch,plan,'Native analysis did not accept this slice.')
+        return
+      }
+      projects.changed()
       ordinal+=entries.length
-      // Count replacements toward the recent-export window so a frequently
-      // repeated pair cannot leave stale links to evicted host artifacts.
-      results=[...entries,...results.filter(r=>r.number>ordinal-4&&!entries.some(e=>matches(r,e.plan,e.target)))]
+      results=recent(results,entries)
+      lastMatrix=null
       const f=entries[0].facts
       chat.changed(pair?'Compared '+engine(batch[0])+' and '+engine(batch[1])+' for '+printer(target)+'.':
         f.layerCount+' layers · '+compactTime(f.declaredSeconds)+' slicer estimate. Ask about this slice or change the setup to compare.')
-    } catch(e) {notice((pair?'Comparison stopped. ':'')+errorMessage(e))}
+    } catch(e) {projects.failed(batch,plan,errorMessage(e));notice((pair?'Comparison stopped. ':'')+errorMessage(e))}
     finally {wait(false);if (active()) paint()}
+  }
+
+  function matrix() {
+    if (!model || busy()) return
+    // Rebuild the table from accepted slices without running the engines.
+    // Never carry a failed retry into a different pose.
+    const available=()=>results.filter(r=>!r.stale && r.target && samePose(r.plan,plan))
+      .sort((a,b)=>a.number-b.number)
+    const current=available()
+    const retain=lastMatrix?.model===model && lastMatrix.ordinal===ordinal &&
+      samePose(lastMatrix.plan,plan) && lastMatrix.rows.every(r=>!r.entry || current.includes(r.entry))
+    const previous=retain?lastMatrix.rows:current
+      .map(entry=>({entry,plan:entry.plan,target:entry.target}))
+    openMatrix({name:model.name,size:view.size,targets,plan,previous,available,run:runMatrix,
+      inspect:entries=>{
+        const a=entries[0]
+        step(a.plan,'restore',a.target)
+        return inspectBatch(entries,entries.length===2?'compare':'inspect',0)
+      }})
+  }
+  async function runMatrix(rows,stopped,started) {
+    if (!model || busy() || !rows.length || rows.length>historyLimit) return
+    const before=revision
+    wait(true,'Running the slicer matrix…')
+    try {
+      const data=bundle()
+      const posed=await sha(writeSTL(view.vertices))
+      for (const row of rows) {
+        if (stopped() || revision!==before) break
+        if (row.entry) continue
+        const {target:t,plan:choice}=row
+        row.error=null
+        started(row)
+        try {
+          const item=await window.sliceMatrixRow({...data,plan:choice,target:t.id})
+          const {facts,link,sha256,projectSha256,receiptSha256,settings}=item
+          const bytes=Uint8Array.fromBase64(item.bytes)
+          if (before!==revision || !link || item.target!==t.id || item.posedSha256!==posed ||
+              item.sourceSha256!==model.sourceSha256 || !same(item.plan,choice) ||
+              !/^[a-f0-9]{64}$/.test(receiptSha256) || await sha(bytes)!==sha256 ||
+              !facts?.layerCount || results.some(r=>r.link===link))
+            throw Error('Slice identity mismatch. Try again.')
+          const number=++ordinal
+          const name=t.slicerName+' · '+choice.layer.toFixed(2)+' mm · #'+number
+          row.entry={number,name,plan:choice,target:t,bytes,sha256,link,projectSha256,receiptSha256,settings,facts}
+          results=recent(results,[row.entry])
+          projects.changed()
+        } catch(e) {
+          row.error=errorMessage(e)
+          projects.failed([t],choice,row.error)
+        }
+      }
+      lastMatrix={model,plan,ordinal,rows}
+      chat.changed('Slicer matrix · '+rows.filter(row=>row.entry).length+' of '+rows.length+' jobs ready.')
+    } catch(e) {
+      for (const row of rows) if (!row.entry && !row.error) {
+        row.error=errorMessage(e)
+        projects.failed([row.target],row.plan,row.error)
+      }
+      lastMatrix={model,plan,ordinal,rows}
+    } finally {wait(false);paint()}
   }
 
   function go(mode) {
@@ -225,9 +338,7 @@ export function prepare(main) {
       // not reuse an unrelated file that happens to occupy the other slot.
       const slot=state.inputs.findIndex(f=>f.link===r.link)
       const clean=!!state.token && state.inputs.length===state.docs.length &&
-        state.inputs.every((f,i)=>f.modelSha===model.sourceSha256 &&
-          results.some(v=>v.link===f.link && v.sha256===state.docs[i]?.job.sha256) &&
-          state.docs[i]?.job.state!=='invalid')
+        state.inputs.every(retained)
       if (slot<0 || !clean || (mode==='compare' && state.inputs.length!==2))
         return void inspectEntry(r,mode==='compare')
       state.active=slot
@@ -239,7 +350,7 @@ export function prepare(main) {
     if (state.playing) state.play()
     state.tape?.pause()
     const d=state.docs[state.active], file=state.inputs[state.active]
-    if (!file?.link||!d||!state.token||d.job.state==='invalid') return
+    if (file?.archived||!file?.link||!d||!state.token||d.job.state==='invalid') return
     const hash=project?file.projectSha256:d.job.sha256
     if (!hash) return
     const save=button(project?'Save unchanged 3MF':'Save unchanged export',async ev=>{
@@ -260,6 +371,7 @@ export function prepare(main) {
   function askAbout(link) {
     const r=results.find(item=>item.link===link)
     if (!r) return notice('That result is no longer in the plate history.')
+    if (r.stale) return notice('Historical setup unavailable. Return to Prepare for the active model.')
     if (r!==selected()) step(r.plan,'restore',r.target)
     go('prepare')
     chat.focus()
@@ -335,6 +447,8 @@ export function prepare(main) {
       })):null,
       peer?button('Slice & compare',()=>run([target,peer]),{class:'pairStart secondary',disabled:!model||!!issue},
         glyph('compare',16),'Slice & compare'):null,
+      capabilities.slice && targets.length?button('Slicer matrix',matrix,
+        {class:'matrixStart secondary',disabled:!model},glyph('workshop',16),'Slicer matrix'):null,
       span(issue?'caution':'muted',issue || (peer?'Same pose and settings':'One local slicer available')),
       box('between profileSummary',span('',target.material+' · '+target.nozzleMm.toFixed(2)+' mm'),details))
   }
@@ -363,7 +477,8 @@ export function prepare(main) {
         span(view.inside?'approved':'caution',view.inside?'Within bounds':'Out of bounds'),
         view.base===0?span('caution','No flat bed contact'):null):span('muted','One STL · up to 8 MiB'))
     const r=selected()
-    const archive=section('Recent slices',...(results.length?results.map(entry=>
+    const recent=results.filter(r=>!r.stale)
+    const archive=section('Recent slices',...(recent.length?recent.map(entry=>
       box('historyLine',button('Restore '+entry.name,()=>step(entry.plan,'restore',entry.target),
         {class:'pastSlice','aria-pressed':entry===r},
         box('stack',text(entry.name),entry.target?span('',printer(entry.target)):null,
@@ -412,8 +527,8 @@ export function prepare(main) {
       button('Open G-code',()=>open(),{class:'secondary'},glyph('file'),'Open G-code'),
       button('View UI studies',()=>study('Prepare'),{class:'secondary'},glyph('layers'),'Design studies')))
     if (!chat.node.isConnected) $('#inspector').replaceChildren(chat.node)
-    $('#project').replaceChildren(glyph('cube'),text(model?.name||'New project'),glyph('down',14))
-    $('#project').onclick=chooseFile
+    $('#project').replaceChildren(glyph('cube'),text(projects.caption()||model?.name||'Projects'),glyph('down',14))
+    $('#project').onclick=projects.menu
     const r=selected()
     sliceBtn.replaceChildren(glyph(r?'layers':model?'cut':'import'),r?'Inspect slice':model?'Slice plate':'Open STL')
     sliceBtn.setAttribute('aria-label',r?'Inspect slice':model?'Slice plate':'Import STL')
@@ -421,8 +536,8 @@ export function prepare(main) {
     lock()
     sliceBtn.title=!model?'Choose an STL':blocked(target)||
       (r?'Reopen the matching slice':'Slice plate with '+engine(target))
-    if (r && results.length>1) $('.poseBar .eyebrow').replaceChildren(button('Compare slices',()=>go('compare'),{},glyph('compare'),'Compare slices'))
-    $('footer').replaceChildren(glyph('branch',16),span('','Kessho · Studio'),span('divider'),
+    if (r && recentCount()>1) $('.poseBar .eyebrow').replaceChildren(button('Compare slices',()=>go('compare'),{},glyph('compare'),'Compare slices'))
+    $('footer').replaceChildren(glyph('branch',16),button('Local projects',projects.menu,{},projects.caption()?'Projects · '+projects.caption().slice(0,18):'Projects'),span('divider'),
       text(!model?'LOCAL':r?'SLICED':'PREPARE'),span('',!model?'No printer connected':r?'Slicer estimate · '+compactTime(r.facts.declaredSeconds):'STL · millimetres assumed'),
       span('grow'),button('Import G-code',()=>open(),{},glyph('import',15),'Import G-code'),mono('PREPARE / mm'))
     chat.update()
@@ -434,10 +549,11 @@ export function prepare(main) {
     if (!model) shown=null
     paint()
   }
+  function recentCount() {return results.filter(r=>!r.stale).length}
   function nav(name) {
     if (name==='Prepare'||!active()) return false
     if (name==='Inspect') return model?!selected():!state.docs.length
-    if (name==='Compare') return model?(!selected()||results.length<2):
+    if (name==='Compare') return model?(!selected()||recentCount()<2):
       !(state.docs.length===2&&state.docs.every(d=>d.job.state!=='invalid'))
     return false
   }
