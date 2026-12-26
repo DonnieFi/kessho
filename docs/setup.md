@@ -30,7 +30,9 @@ build/kessho --help
 
 The installer checks the pinned Blood 0.0.23 release manifest and archive before extraction. It will not replace an existing installation. For later shells repeat just the PATH export. If your compiler is versioned, set `BLOOD_CC` to its absolute path, for example `export BLOOD_CC=/usr/bin/clang-19`. The [compiler notes](preflight.md) describe the Linux target.
 
-`tools/check` runs the native build, seeded properties, finite-state checks, hostile-input checks and the two [Tear](https://www.npmjs.com/package/@anomaly/tear) property tests. A viewer is not needed. For one synthetic example run `build/kessho --text engine/testdata/worked.txt`. It intentionally returns exit code **1** (partial evidence), not 0. See [CLI exit semantics](../engine/README.md).
+`tools/check` runs the native build, seeded properties, finite-state checks, hostile-input checks and four [Anomaly Tear](https://www.npmjs.com/package/@anomaly/tear) properties. Run it on every PR. To repeat just the properties after a build, use `node --test tests/*.tear.test.mjs`. These tests need no browser. See [generated invariants](verification.md#generated-invariants).
+
+For one synthetic example run `build/kessho --text engine/testdata/worked.txt`. It intentionally returns exit code **1** for partial evidence. See [CLI exit semantics](../engine/README.md).
 
 ## Open the workbench
 

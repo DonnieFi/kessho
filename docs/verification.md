@@ -18,7 +18,7 @@ The reference jobs are not part of the distribution.
 ### Studio 0.1.0 preview 1
 
 The follow-up run passed 95 native tests, three properties over 128 seeds
-each, the 11,110 traces and both Tear properties. The default browser run
+each, the 11,110 traces and all four Tear properties. The default browser run
 passed 60 tests. The three tests that require the pinned PrusaSlicer preset
 passed separately on Debian 13. The two Vortex 42 plans reproduced 46 and
 61 layers and a 391-second difference in slicer estimates. The CC2 pair
@@ -82,6 +82,18 @@ expectation is the maximum cumulative displacement per tool. A minimized
 regression for unidentified retraction is M83 → G1 E−1 → T1 → G1 E.5:
 no prior channel is known, so the new channel cannot safely assert clean
 recovery. See `engine/invariants_tests.blood`.
+
+Run all four Anomaly Tear properties with `tools/check` for each PR. The
+[probe](../tests/probe.tear.test.mjs) checks tool order and comment handling
+over 64 generated cases. The [material check](../tests/material.tear.test.mjs)
+uses 128 cases. Two [Studio properties](../tests/studio.tear.test.mjs)
+add 256 cases each and one pinned example apiece. Seed 4262 checks that
+an ambiguous tool reset can only yield an exact signed displacement if the
+possible origins agree or the operator explicitly rebases the selected tool.
+Seed 4263 checks source order, picks and playback prefixes across layer-zero
+gaps in both scrub directions. Together these make 704 generated cases and
+two fixed examples. The Studio checks use the real CLI and projection code.
+The browser tests cover GPU rendering separately.
 
 ## Optional external reference
 
