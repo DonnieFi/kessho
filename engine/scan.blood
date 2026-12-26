@@ -1,0 +1,58 @@
+namespace kessho
+
+// A lexical selection is not a physical change. No spool or purge inference.
+@derive(std.Json, Eq, Copy)
+pub struct Selection {
+    pub line: u64,
+    pub tool: u64,
+}
+
+@derive(std.Json, Eq)
+pub struct Probe {
+    pub schema: str = "kessho.probe/1",
+    pub selections: Vec<Selection> = [],
+    pub linear_records: u64 = 0,
+    pub unsupported: Vec<u64> = [],
+}
+
+pub fn opcode(line: str) -> view str {
+    let i: u64 = 0
+    while i < line.len() && (line.byte(i) == ' ' || line.byte(i) == '\t') {
+        i += 1
+    }
+    let start = i
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == ';' || b == ' ' || b == '\t' { break }
+        i += 1
+    }
+    line[start..i]
+}
+
+pub fn tool_id(code: str) -> Option<u64> {
+    if code.len() != 2 || code.byte(0) != 'T' { return .None }
+    let n = code.byte(1)
+    if n < '0' || n > '3' { return .None }
+    .Some((n - '0').to_u64())
+}
+
+pub fn probe(text: str) -> Probe {
+    let result = Probe {}
+    let at: u64 = 0
+    let line: u64 = 0
+    while at < text.len() {
+        let start = at
+        let end = std.bytes.next_line(text, mut at)
+        line += 1
+        let code = opcode(text[start..end])
+        if code.is_empty() { continue }
+        if tool_id(code) is .Some(tool) {
+            result.selections.push(Selection { line, tool })
+        } else if code == "G1" {
+            result.linear_records += 1
+        } else {
+            result.unsupported.push(line)
+        }
+    }
+    result
+}

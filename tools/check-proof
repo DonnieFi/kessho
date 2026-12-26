@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Local Mark 01 acceptance only. Uses reviewed private inputs, never publishes.
+set -euo pipefail
+umask 077
+if [[ $# != 4 ]]; then
+  echo 'usage: tools/check-proof PAIR ANNOTATIONS OCTOPRINT_REFERENCE NEW_PRIVATE_DIR' >&2
+  exit 2
+fi
+pair=$(realpath -e -- "$1")
+oracle=$(realpath -e -- "$2")
+reference=$(realpath -e -- "$3")
+out=$(realpath -m -- "$4")
+cd "$(dirname "$0")/.."
+case "$out/" in
+  "$(pwd -P)/"*|"$pair/"*) echo 'Choose an output directory outside the checkout and input pair.' >&2; exit 2;;
+esac
+mkdir -m 700 -- "$out" # never replace, resume or approve a baseline
+a="$pair/A/out/plate_1.gcode"
+b="$pair/B/out/plate_1.gcode"
+lock="$oracle/replay.lock.json"
+annotations=("$lock" "$oracle/A.expected.json" "$oracle/B.expected.json")
+sha256sum "$a" "$b" "$pair/manifest.json" "${annotations[@]}" > "$out/inputs.sha256"
+
+# The two reviewed files are partial. Refuse a different exit status.
+priced() {
+  local status=0
+  build/kessho --price 0:CAD:20 --price 1:CAD:20 "$@" || status=$?
+  test "$status" = 1
+}
+
+tools/check
+tools/check-mutation
+tools/trace-reader
+tools/differential "$reference"
+tools/check-workbench
+sha256sum build/{probe,probe.json,kessho,finite} > "$out/binaries.sha256"
+python3 -B tests/benchmark.py > "$out/native-bench.json"
+python3 -B tests/replay.py --pair "$pair" --lock "$lock"
+status=0
+python3 -B tests/replay.py --pair "$pair" --lock "$lock" --tower unknown > "$out/rejected.txt" 2>&1 || status=$?
+test "$status" = 1
+grep '^Replay rejected: A.tower_basis:' "$out/rejected.txt"
+priced --json -- "$a" "$b" > "$out/receipt.json"
+priced --text -- "$a" "$b" > "$out/receipt.txt"
+cat "$a" "$b" | priced --json --pair-stdin "$(stat -c %s -- "$a")" | cmp "$out/receipt.json" -
+node workbench/verify-pair.mjs "$pair" "$oracle" "$out/ui"
+cmp "$out/receipt.json" "$out"/ui/kessho-*.json
+python3 -B tests/reconcile.py "$oracle" "$out"/ui/kessho-*.json
+python3 -B tests/view_budget.py > "$out/view-bench.jsonl"
+test "$(wc -l < "$out/view-bench.jsonl")" = 4
+sha256sum --quiet -c "$out/inputs.sha256"
+(
+  cd "$out"
+  sha256sum receipt.* binaries.sha256 inputs.sha256 *-bench.* rejected.txt ui/* > files.sha256
+  sha256sum --quiet -c files.sha256
+  sha256sum receipt.*
+)
+echo "Internal evidence checks passed. Review benchmark samples and caveats in $out. No release clearance."

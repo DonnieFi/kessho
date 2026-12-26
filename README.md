@@ -1,0 +1,87 @@
+<h1 align="center"><img src="assets/kessho.png" alt="Kessho 結晶" width="100%"></h1>
+
+<p align="center"><strong>Prepare an STL. Compare two slices. Trace a toolpath back to its G-code.</strong></p>
+<p align="center">
+  <a href="#run-locally">Quick start</a> ·
+  <a href="#try-vortex-42">Try Vortex 42</a> ·
+  <a href="#slicer-support">Slicer support</a> ·
+  <a href="engine/README.md">CLI</a> ·
+  <a href="workbench/README.md">Workbench</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
+
+**Kessho 結晶** is a local 3D printing workbench for Linux. Start with a model or open G-code you already have. Orbit the part, scrub through layers, and select a strand to see the exact instruction that drew it. No account or printer connection required.
+
+[![Kessho Inspect showing a cutaway of Vortex 42 at layer 23 of 46, with a selected infill path linked to G-code line 57,253](assets/inspect.png)](assets/inspect.png)
+
+### What does a finer layer cost?
+
+We sliced the same Vortex 42 impeller twice with PrusaSlicer 2.9.2, an Ender-3 profile, PLA, a 0.4 mm nozzle and 15% infill. We kept the first layer at 0.20 mm and changed the height of the remaining layers.
+
+| Plan | Layer height | Layers | Slicer estimate |
+| :--- | ---: | ---: | ---: |
+| A · Standard | 0.20 mm | 46 | 48m 28s |
+| B · Fine | 0.15 mm | 61 | 54m 59s |
+| **B − A** | **−0.05 mm** | **+15** | **+6m 31s** |
+
+Those six minutes are a prediction, not a stopwatch reading. Kessho keeps slicer estimates, explicit extrusion, purge requests and physical measurements separate. **Unknown** never means zero.
+
+| Prepare · review a rotation | Compare · follow both estimates |
+| :---: | :---: |
+| [![Preview a 90-degree turn before applying it](assets/proposal.png)](assets/proposal.png) | [![Two Vortex 42 plans with linked cameras and independent layer controls](assets/compare.png)](assets/compare.png) |
+
+## Run locally
+
+**Experimental source preview.** Tested on Debian 13, Linux x86-64-v3. You’ll need Clang 16+, C development tools, Python 3.11+, Node.js 24.4+, npm, curl, Git and Google Chrome with its sandbox enabled. [Setup and troubleshooting →](docs/setup.md)
+
+```sh
+git clone https://github.com/DonnieFi/kessho.git
+cd kessho
+tools/install-blood
+export PATH="$PWD/.local/blood-0.0.23:$PATH"
+npm install --ignore-scripts --no-save --no-audit --no-fund @anomaly/tear@0.4.0
+tools/check
+tools/install-workbench
+node workbench/host.mjs --studio
+```
+
+Open an STL to explore its pose, or choose **Import G-code**. To try the built-in synthetic trace without any files, run `node workbench/host.mjs` in inspector mode. Only setup needs downloads. The [native CLI](engine/README.md) does not need Chrome.
+
+## Try Vortex 42
+
+To reproduce the screenshots, [install the tested PrusaSlicer package and generate the example](docs/setup.md#reproduce-the-vortex-demo). Then launch:
+
+```sh
+node workbench/host.mjs --studio --vortex --preset .local/ender3.ini
+```
+
+1. Choose **Try Vortex 42**. Type **Lay it flat** in **Ask Kessho**. Review the change from **42 mm to 9.2 mm** high, then click **Apply change**. Nothing is scaled.
+2. Select **Slice plate**. In **Inspect**, try **Cutaway**. Select a path and press **S** to see its source.
+3. Return to **Prepare**, change the layer height to **0.15 mm** and slice again. Open **Compare** and select **Trace both estimates**.
+4. **Export report** saves the native JSON. Saving the slicer’s G-code is a separate, confirmed action. Kessho cannot start a printer.
+
+## Slicer support
+
+**PrusaSlicer generates the toolpaths. Blood explains them.** Kessho runs the installed PrusaSlicer executable in an isolated process. The [native Blood engine](engine) parses and compares the resulting files. Python prepares the demo and profile; it does not slice the model. There is no native Blood slicer in this version.
+
+| Slicer | Tested G-code imports | Slice an STL inside Kessho |
+| :--- | :--- | :--- |
+| PrusaSlicer 2.9.2 | Ender-3, Neptune 3, Ultimaker S7 | Ender-3 · PLA · 0.4 mm only |
+| ElegooSlicer 1.5.3.5 | Centauri Carbon 2 Combo with CANVAS | Import only |
+| Cura 5.0.0 | Ender-3, Ultimaker S5 | Import only |
+
+These are specific offline tests, not blanket printer support. You can compare exports from different slicers. A **partial** result preserves usable evidence and flags unsupported commands, incomplete paths or quantities that cannot be compared. [Profile details](engine/README.md#import-profiles) · [Receipt format](docs/receipt.md)
+
+### Local assistant and agents
+
+**Offline tools** handle measurements and edit previews without a language model. Add `--local-ai` to use an existing local Ollama instance with `qwen3.5:9b`. Kessho calculates dimensions from the mesh and waits for approval before changing it. The optional [MCP interface](workbench/README.md#ask-kessho-and-external-agents) lets an agent inspect one model and propose edits, not apply them or run a printer.
+
+### Explore the evidence
+
+- **[One badge, two orientations](docs/proof.md)** — why the same two colours produced 1 planned filament change face up and 40 on edge.
+- **[Verification](docs/verification.md)** — Blood tests, Tear properties, state traces and independent checks.
+- **[Architecture](docs/architecture.md)** · **[Contributing](CONTRIBUTING.md)** · **[Safety & privacy](SECURITY.md)** · **[Third-party boundaries](docs/artifacts.md)**
+
+The name is a play on **結晶** (crystal or crystallization) and **血漿** (blood plasma). Both are read *kesshō* in Japanese.
+
+[MIT](LICENSE) · Original Kessho source and documentation. External tools, profiles and your models keep their own terms.

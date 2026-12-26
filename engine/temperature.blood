@@ -1,0 +1,48 @@
+namespace kessho
+
+pub fn heater(code: str) -> bool {
+    code == "M104" || code == "M109" || code == "M140" || code == "M190"
+}
+
+pub fn heat(code: str, args: str, line: u64, s: State, mut job: Job) {
+    if job.targets.len() >= EVENT_MAX {
+        invalid(mut job, line, "target-limit")
+        return
+    }
+    let bed = code == "M140" || code == "M190"
+    let temp: Option<i64> = .None
+    let tool = active(s, job)
+    let saw_tool = false
+    let saw_flag = false
+    let at: u64 = 0
+    while at < args.len() {
+        let token = word(args, mut at)
+        if token == "A" && code == "M190" && !saw_flag {
+            saw_flag = true
+            continue
+        }
+        if (token.starts_with("S") || token.starts_with("R")) && temp.is_none() {
+            temp = decimal(token[1..])
+            if temp.is_none() { break }
+        } else if token.starts_with("T") && !bed && !saw_tool {
+            saw_tool = true
+            tool = index_value(token[1..], 31)
+            if tool.is_none() {
+                temp = .None
+                break
+            }
+        } else {
+            temp = .None
+            break
+        }
+    }
+    if temp is .Some(v) {
+        if v < 0 {
+            issue(mut job, line, "invalid-temperature", code, "target, time")
+            return
+        }
+        job.targets.push(Target { line, heater: if bed { "bed" } else { "nozzle" },
+            tool: if bed { .None } else { tool }, micro_c: v,
+            waits: code == "M109" || code == "M190" })
+    } else { issue(mut job, line, "invalid-temperature", code, "target, time") }
+}

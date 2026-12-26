@@ -1,0 +1,120 @@
+namespace kessho
+
+pub fn analyze(input: [u8]) -> Job { interpret(input, .Profile) }
+
+pub fn interpret(input: [u8], policy: TowerPolicy) -> Job {
+    plan(input, policy, [])
+}
+
+pub fn plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>) -> Job {
+    import_plan(input,policy,rates,ImportChoice {})
+}
+
+pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: ImportChoice) -> Job {
+    let job = identity(input)
+    let text = validate(input, mut job)
+    if job.state == "invalid" { return job }
+    declarations(text, mut job)
+    if job.state == "invalid" { return job }
+    let state = State { tower_action: resolve_tower(policy, mut job) }
+    qualify(choice,mut job,mut state)
+    if job.state == "invalid" { return job }
+    let at: u64 = 0
+    let line: u64 = 0
+    let commands: u64 = 0
+    while at < text.len() && job.state != "invalid" {
+        let start = at
+        let end = std.bytes.next_line(text, mut at)
+        line += 1
+        if end - start > LINE_MAX && (!state.prusa || !state.cursor.config || !state.frames.is_empty()) {
+            invalid(mut job, line, "line-limit")
+            return job
+        }
+        let row = std.text.trim_view(text[start..end])
+        if row.starts_with(";") {
+            let note = std.text.trim_view(row[1..])
+            if state.prusa {
+                if state.frames.is_empty() && note == "prusaslicer_config = begin" { state.cursor.config = true; continue }
+                if state.frames.is_empty() && note == "prusaslicer_config = end" { state.cursor.config = false; continue }
+                if note.starts_with("LAYER:") { continue }
+            }
+            if state.cura && !state.cursor.config && state.action == .Include && note.starts_with("LAYER:") {
+                if index_value(std.text.trim_view(note[6..]),100000) is .Some(id) {
+                    layer_marker(mut state.cursor,mut job,id+1,line)
+                    continue
+                }
+            }
+            if state.action == .Include {
+                marker(note, line, mut state.cursor, mut job)
+            } else if state.action == .Unknown {
+                annotation(note, line, false, mut state.cursor, mut job)
+            }
+            continue
+        }
+        if state.cursor.config {
+            if !row.is_empty() {
+                // Configuration templates must be comments. Neither replay a
+                // bare row as a command nor assume it left the plan unchanged.
+                unconfirmed(mut state, mut job)
+                issue(mut job, line, "inert-config", opcode(row), "tool, geometry, material, time")
+                opaque(mut state, mut job)
+            }
+            continue
+        }
+        let body = command_part(row)
+        if body.is_empty() { continue }
+        commands += 1
+        let code = opcode(body)
+        let args = std.text.trim_view(body[code.len()..])
+        if code == "SET_CONDITION" || code == "SET_CONDITION_END" {
+            condition(args.to_owned(), code == "SET_CONDITION_END", line, mut state, mut job)
+            continue
+        }
+        if state.action == .Skip { continue }
+        if !args.is_empty() || !tool_word(code) { unconfirmed(mut state, mut job) }
+        if !ambiguous(code, body) && auxiliary_export(code,args,state) {
+            continue
+        } else if ambiguous(code, body) || mixed_record(code, args) {
+            issue(mut job, line, "ambiguous-record", code, "state")
+            opaque(mut state, mut job)
+        } else if state.action == .Unknown {
+            uncertain(code, args, line, mut state, mut job)
+        } else {
+            dispatch(code, args, line, mut state, mut job)
+        }
+    }
+    if job.state == "invalid" { return job }
+    unconfirmed(mut state, mut job)
+    finish_conditions(state, mut job)
+    if job.state == "invalid" { return job }
+    if state.cursor.pending > 0 { issue(mut job, state.cursor.pending, "missing-layer", "LAYER", "geometry") }
+    if state.cursor.config { issue(mut job, line, "unclosed-config", "", "source") }
+    if commands == 0 { invalid(mut job, 0, "no-commands") }
+    else if job.moves.is_empty() && job.selections.is_empty() && job.targets.is_empty() && job.branches.is_empty() && job.waits.is_empty() {
+        invalid(mut job, 0, "unsupported-input")
+    }
+    if job.state == "invalid" { return job }
+    totals(mut job)
+    timing(mut job)
+    price(mut job, rates)
+    job
+}
+
+priv fn dispatch(code: str, args: str, line: u64, mut state: State, mut job: Job) {
+    if modal(code, args, line, mut state, mut job) { return }
+    if heater(code) {
+        heat(code, args, line, state, mut job)
+    } else if code == "M6211" || tool_word(code) {
+        selection(code, args, line, mut state, mut job)
+    } else if code == "G180" || code == "BED_MESH_CALIBRATE" ||
+        (state.griffin && code == "G280" && args == "S1") {
+        lose_position(mut state)
+        job.motion_known = false
+        issue(mut job, line, "opaque-machine-routine", code, "geometry, time, physical effects")
+    } else if code == "G4" {
+        dwell(args, line, mut job)
+    } else if !passive(code) {
+        issue(mut job, line, "unknown-command", code, "tool, geometry, material, time")
+        opaque(mut state, mut job)
+    }
+}

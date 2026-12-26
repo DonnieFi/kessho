@@ -1,0 +1,117 @@
+namespace kessho
+
+pub struct Cursor {
+    pub config: bool = false,
+    pub layer: u64 = 0,
+    pub pending: u64 = 0,
+    pub height: Option<i64> = .None,
+    pub z_line: u64 = 0,
+    pub feature: str = "Unknown",
+    pub feature_line: u64 = 0,
+    pub object_line: u64 = 0,
+    pub flush_line: u64 = 0,
+}
+
+pub fn feature_group(name: str) -> str {
+    match name {
+        "Prime tower" | "Wipe tower" | "PRIME-TOWER" => "tower",
+        "Support" | "Support interface" | "Support transition" |
+        "Support material" | "Support material interface" | "SUPPORT" |
+        "SUPPORT-INTERFACE" => "support",
+        "Outer wall" | "Inner wall" | "Overhang wall" | "Sparse infill" |
+        "Internal solid infill" | "Top surface" | "Bottom surface" |
+        "Bridge" | "Internal Bridge" | "Gap infill" | "Ironing" |
+        "WALL-INNER" | "WALL-OUTER" | "FILL" | "SKIN" | "Perimeter" |
+        "External perimeter" | "Overhang perimeter" | "Bridge infill" | "Internal infill" |
+        "Solid infill" | "Top solid infill" | "Gap fill" => "part",
+        "Custom" | "Brim" | "Skirt" | "Skirt/Brim" | "SKIRT" => "other",
+        _ => "unclassified",
+    }
+}
+
+priv fn clear_height(mut cursor: Cursor) {
+    cursor.height = .None
+    cursor.z_line = 0
+}
+
+pub fn layer_marker(mut cursor: Cursor, mut job: Job, id: u64, line: u64) {
+    if job.layers.len() >= EVENT_MAX {
+        invalid(mut job, line, "layer-limit")
+        return
+    }
+    cursor.pending = 0
+    cursor.layer = id
+    if id == 0 {
+        clear_height(mut cursor)
+        return
+    }
+    let n = job.layers.len()
+    if n > 0 && job.layers[n-1].id >= id {
+        issue(mut job, line, "layer-order", "LAYER", "geometry")
+    }
+    job.layers.push(Layer { id, line, z_nm: cursor.height, z_line: cursor.z_line })
+    clear_height(mut cursor)
+}
+
+pub fn marker(s: str, line: u64, mut cursor: Cursor, mut job: Job) {
+    annotation(s, line, true, mut cursor, mut job)
+}
+
+// A possible marker can end an existing attribution, never establish a new one.
+pub fn annotation(s: str, line: u64, certain: bool, mut cursor: Cursor, mut job: Job) {
+    if certain && s == "CONFIG_BLOCK_END" { cursor.config = false }
+    if cursor.config { return }
+    if s == "CONFIG_BLOCK_START" { cursor.config = certain }
+    else if s == "LAYER_CHANGE" || s == "CHANGE_LAYER" {
+        if cursor.pending > 0 && certain { issue(mut job, cursor.pending, "missing-layer", "LAYER", "geometry") }
+        if cursor.pending > 0 || !certain { clear_height(mut cursor) }
+        cursor.pending = if certain { line } else { 0 }
+        if !certain { cursor.layer = 0 }
+        cursor.feature = "Unknown"
+        cursor.feature_line = 0
+    } else if s.starts_with("Z:") || s.starts_with("Z_HEIGHT:") {
+        if !certain {
+            clear_height(mut cursor)
+            return
+        }
+        let colon = s.find(":") ?? s.len()
+        let height = decimal(std.text.trim_view(s[colon+1..]))
+        if cursor.z_line > 0 && cursor.height != height {
+            cursor.height = .None
+            issue(mut job, line, "conflicting-height", "Z", "geometry")
+        } else {
+            cursor.height = height
+            if height.is_none() { issue(mut job, line, "invalid-height", "Z", "geometry") }
+        }
+        cursor.z_line = line
+    } else if s.starts_with("LAYER:") {
+        if certain {
+            if index_value(std.text.trim_view(s[6..]), 100000) is .Some(id) {
+                layer_marker(mut cursor, mut job, id, line)
+                return
+            }
+            issue(mut job, line, "invalid-layer", "LAYER", "geometry, layer attribution")
+        }
+        cursor.pending = 0
+        cursor.layer = 0
+        clear_height(mut cursor)
+    } else if s.starts_with("TYPE:") || s.starts_with("FEATURE:") {
+        if !certain {
+            cursor.feature = "Unknown"
+            cursor.feature_line = 0
+            return
+        }
+        let colon = s.find(":") ?? s.len()
+        let name = std.text.trim_view(s[colon+1..])
+        cursor.feature_line = line
+        if feature_group(name) == "unclassified" {
+            cursor.feature = "Unknown"
+            issue(mut job, line, "unknown-feature", "TYPE", "attribution")
+        } else { cursor.feature = name.to_owned() }
+    } else if s.starts_with("printing object ") || s.starts_with("OBJECT_START") {
+        cursor.object_line = if certain { line } else { 0 }
+    } else if s.starts_with("stop printing object") || s.starts_with("OBJECT_END") {
+        cursor.object_line = 0
+    } else if s == "FLUSH_START" { cursor.flush_line = if certain { line } else { 0 } }
+    else if s == "FLUSH_END" { cursor.flush_line = 0 }
+}

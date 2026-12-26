@@ -1,0 +1,51 @@
+namespace kessho
+
+test "C predicate, false nested block, matching end and provenance" {
+    let j = analyze("M83\nT0\nSET_CONDITION A=MACHINE_MODEL B=C\nSET_CONDITION A=MACHINE_MODEL B=X\nT1\nG1 E40\nSET_CONDITION_END A=MACHINE_MODEL\nG1 E2\nSET_CONDITION_END A=MACHINE_MODEL")
+    assert j.branches.len() == 2 && j.branches[0].end_line == 9
+    assert j.branches[1].outcome == "skip" && j.branches[1].parent == 3
+    assert j.moves.len() == 1 && j.moves[0].branch == 3
+    assert j.moves[0].tool == .Some(0)
+}
+
+test "unknown condition does not double charge; downstream state remains tainted" {
+    let j = analyze("M83\nT0\nSET_CONDITION A=PRINT_TOOL B=1\nG1 E8\nT1\nSET_CONDITION_END A=PRINT_TOOL\nG1 E5\nT0\nG1 E.5")
+    assert j.branches[0].outcome == "unknown"
+    assert j.moves.len() == 2 && j.moves[0].tool.is_none()
+    assert j.moves[1].tool == .Some(0) && !j.tools[0].debt_known
+    assert !j.changes_known && !j.advances_known
+}
+
+test "unknown wipe versus explicitly requested plans" {
+    let t = "T0\nM83\nSET_CONDITION A=WIPE_TOWER\nG1 E3\nSET_CONDITION_END A=WIPE_TOWER"
+    let unknown = analyze(t)
+    let taken = interpret(t, .Include)
+    let skipped = interpret(t, .Skip)
+    assert unknown.moves.is_empty() && unknown.branches[0].outcome == "unknown"
+    assert taken.moves.len() == 1 && taken.moves[0].feature == "Prime tower"
+    assert skipped.moves.is_empty() && skipped.branches[0].outcome == "skip"
+}
+
+test "unknown macros and malformed nesting fail explicitly" {
+    let u = analyze("T0\nRUN_MACRO x=2\nG1 E1")
+    assert !u.changes_known && u.issues[0].code == "unknown-command"
+    let gap = analyze("SET_CONDITION A=X\nG1 E1")
+    assert gap.branches[0].end_line == 0
+    assert gap.issues.any { e => e.code == "unclosed-condition" }
+    assert analyze("SET_CONDITION A=X\nSET_CONDITION_END A=Y").state == "invalid"
+    assert analyze("SET_CONDITION_END A=X").state == "invalid"
+    let raw = ""
+    for _ in 0..17 { raw.push("SET_CONDITION A=X\n") }
+    assert analyze(raw).state == "invalid"
+}
+
+test "tower inference requires each unique compatible declaration" {
+    let start = "T0\nM83\nSET_CONDITION A=WIPE_TOWER\nG1 E3\nSET_CONDITION_END A=WIPE_TOWER\n"
+    let base = "; enable_prime_tower = 1\n; support_mms = 1\n; printer_model = Elegoo Centauri Carbon 2\n; printer_settings_id = Elegoo Centauri Carbon 2 0.4 nozzle\n"
+    let tail = "; nozzle_diameter = 0.4\n"
+    let assumed = analyze("$start$base$tail")
+    assert assumed.moves.len() == 1 && assumed.tower_basis == "profile-include"
+    assert analyze("$start$base").moves.is_empty()
+    assert analyze("$start$base$tail$tail").moves.is_empty()
+    assert interpret("$start$base$tail", .Unknown).moves.is_empty()
+}

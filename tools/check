@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export BLOOD_OFFLINE=1 BLOOD_TOOLCHAIN_AUTO=0
+export BLOOD_CC=${BLOOD_CC:-clang}
+"$BLOOD_CC" --version | head -1
+blood version | grep -F 'blood 0.0.23 ('
+mkdir -p build
+if test -e .git; then tools/audit-artifacts; fi
+(
+  cd engine
+  blood check
+  blood test
+  blood test --seeds 0:128
+  blood lint
+  blood build kessho.preflight.main -o ../build/probe
+  blood build -o ../build/kessho
+  blood build kessho.finite.main -o ../build/finite
+)
+build/finite
+build/probe engine/testdata/probe.txt | tee build/probe.json
+cmp engine/testdata/probe.json build/probe.json
+python3 -B tests/reader.py
+python3 -B tests/corpus.py
+python3 -B tests/cli.py
+python3 -B tests/pair.py
+python3 -B tests/replay.py
+python3 -B tests/safety.py
+node --test tests/*.tear.test.mjs

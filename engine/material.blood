@@ -1,0 +1,84 @@
+namespace kessho
+
+// Every fresh increment belongs to one and only one (tool, feature) pair.
+// FLUSH_START is a provenance overlay, not a second bucket.
+priv fn attribute(event: Motion, id: u64, delta: i64, mut buckets: Vec<Bucket>) {
+    for b in mut buckets {
+        if b.tool == id && b.feature == event.feature {
+            b.last = event.line
+            b.advance_nm += delta
+            return
+        }
+    }
+    buckets.push(Bucket { tool: id, feature: event.feature.clone(),
+        group: feature_group(event.feature), first: event.line, last: event.line, advance_nm: delta })
+}
+
+pub fn account(mut event: Motion, slot: Option<u64>, mut job: Job) {
+    let .Some(d) = event.e_nm else { return }
+    let .Some(i) = slot else { return }
+    if d < 0 { job.tools[i].retracted_nm += -d }
+    else { job.tools[i].positive_nm += d }
+    if !job.tools[i].debt_known {
+        job.advances_known = false
+        return
+    }
+    let paid = if d > 0 { std.num.min(d, job.tools[i].debt_nm) } else { 0 }
+    let fresh = if d > 0 { d - paid } else { 0 }
+    if d < 0 { job.tools[i].debt_nm += -d }
+    else { job.tools[i].debt_nm -= paid }
+    event.recovered_nm = .Some(paid)
+    event.advance_nm = .Some(fresh)
+    job.tools[i].recovered_nm += paid
+    job.tools[i].advance_nm += fresh
+    if fresh > 0 {
+        let id = job.tools[i].id
+        let before = job.buckets.len()
+        attribute(event, id, fresh, mut job.buckets)
+        if before != job.buckets.len() && event.feature == "Unknown" {
+            issue(mut job, event.line, "unknown-role", "E", "feature attribution")
+        }
+        // Attribute by occurrence, not by searching a possibly repeated ID.
+        let n = job.layers.len()
+        if n > 0 && event.layer != 0 && job.layers[n-1].id == event.layer {
+            job.layers[n-1].advance_nm += fresh
+            attribute(event, id, fresh, mut job.layers[n-1].buckets)
+        } else { job.unlayered_nm += fresh }
+    }
+}
+
+pub fn totals(mut job: Job) {
+    for tool in job.tools {
+        job.advance_nm += tool.advance_nm
+        job.load_nm += tool.load_nm
+        job.change_nm += tool.change_nm
+        job.repeat_nm += tool.repeat_nm
+    }
+    for bucket in job.buckets {
+        match bucket.group {
+            "part" => { job.part_nm += bucket.advance_nm },
+            "tower" => { job.tower_nm += bucket.advance_nm },
+            "support" => { job.support_nm += bucket.advance_nm },
+            "other" => { job.other_nm += bucket.advance_nm },
+            _ => { job.unclassified_nm += bucket.advance_nm },
+        }
+    }
+    if job.request_count > 0 {
+        let first: u64 = 0
+        for event in job.selections {
+            if event.source == "M6211" {
+                first = event.line
+                break
+            }
+        }
+        issue(mut job, first, "hidden-channel-effects", "M6211", "physical consumption, recovery, time")
+    }
+    if job.declared_changes is .Some(n) {
+        if job.changes_known && n != job.changes {
+            issue(mut job, 0, "change-count-differs", "", "reconciliation")
+        }
+    }
+    if job.declared_layers is .Some(n) {
+        if n != job.layers.len() { issue(mut job, 0, "layer-count-differs", "", "reconciliation") }
+    }
+}

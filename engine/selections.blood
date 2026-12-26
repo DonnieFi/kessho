@@ -1,0 +1,140 @@
+namespace kessho
+
+pub type LogicalTool = u64 where self <= 31
+
+@derive(Copy)
+pub struct Request {
+    pub target: LogicalTool,
+    pub length: Option<i64>,
+    pub check: bool,
+}
+
+pub fn request(args: str) -> Option<Request> {
+    let target: Option<u64> = .None
+    let length: Option<i64> = .None
+    let check = false
+    let seen: Vec<u8> = []
+    let at: u64 = 0
+    while at < args.len() {
+        let token = word(args, mut at)
+        if token.len() < 2 { return .None }
+        let key = token.byte(0)
+        if key < 'A' || key > 'Z' { return .None }
+        for k in seen { if k == key { return .None } }
+        seen.push(key)
+        let value = token[1..]
+        if key == 'T' {
+            target = index_value(value, 31)
+        } else if key == 'A' {
+            if value != "0" && value != "1" { return .None }
+            check = value == "1"
+        } else {
+            let .Some(v) = decimal(value) else { return .None }
+            if v < 0 { return .None }
+            match key {
+                'L' => { length = .Some(v) },
+                'K' | 'M' | 'N' | 'I' | 'J' | 'P' | 'Q' | 'S' | 'R' | 'C' | 'D' => {},
+                _ => { return .None },
+            }
+        }
+    }
+    let .Some(id) = target else { return .None }
+    let .Some(valid) = LogicalTool.check(id) else { return .None }
+    .Some(Request { target: valid, length, check })
+}
+
+pub fn unconfirmed(mut s: State, mut job: Job) {
+    if s.pending is .Some(index) {
+        let line = job.selections[index].line
+        issue(mut job, line, "unconfirmed-target", "M6211", "channel confirmation")
+        s.pending = .None
+    }
+}
+
+priv fn transition(previous: Option<u64>, target: u64, check: bool, gap: bool) -> str {
+    if previous is .Some(v) {
+        return if v == target { "repeat" } else { "change" }
+    }
+    if gap { "resume" } else if check { "load" } else { "select" }
+}
+
+priv fn pair(index: u64, id: u64, line: u64, mut s: State, mut job: Job) {
+    let target = job.selections[index].target
+    let source = job.selections[index].line
+    let same = target == id
+    job.selections[index].pair = line
+    job.selections.push(SelectionEvent {
+        line, layer: s.cursor.layer, branch: s.branch, previous: .Some(target),
+        kind: if same { "confirm" } else { "conflict" }, target: id, pair: source, source: "T",
+    })
+    s.pending = .None
+    if !same {
+        issue(mut job, line, "selection-conflict", "T", "changes, requests, tool")
+        forget_tool(mut s, mut job)
+    }
+}
+
+priv fn record_request(v: Request, kind: str, line: u64, slot: u64, mut job: Job) {
+    if v.length is .Some(n) {
+        if n > 1000*MM || (n < 10*MM && !(n == 0 && kind == "repeat")) {
+            issue(mut job, line, "firmware-length-limit", "M6211", "physical effects")
+        }
+        if kind == "load" { job.tools[slot].load_nm += n }
+        else if kind == "change" { job.tools[slot].change_nm += n }
+        else if kind == "repeat" { job.tools[slot].repeat_nm += n }
+        else { job.tools[slot].unclassified_request_nm += n }
+    } else {
+        job.requests_known = false
+        issue(mut job, line, "missing-request", "M6211", "requested length")
+    }
+    if kind == "select" || kind == "resume" {
+        job.requests_known = false
+        issue(mut job, line, "unknown-prior", "M6211", "request attribution")
+    }
+}
+
+pub fn selection(code: str, args: str, line: u64, mut s: State, mut job: Job) {
+    if job.selections.len() >= EVENT_MAX {
+        invalid(mut job, line, "selection-limit")
+        return
+    }
+    let canvas = code == "M6211"
+    let item: Option<Request> = .None
+    if canvas { item = request(args) }
+    else if args.is_empty() && code.starts_with("T") {
+        if index_value(code[1..], 31) is .Some(id) {
+            if LogicalTool.check(id) is .Some(valid) {
+                item = .Some(Request { target: valid, check: false, length: .None })
+            }
+        }
+    }
+    let .Some(v) = item else {
+        issue(mut job, line, "invalid-tool", code, "tool, requests, changes")
+        forget_tool(mut s, mut job)
+        return
+    }
+    if (canvas && (s.cura || s.prusa)) || (s.single && v.target != 0) ||
+        (s.griffin && v.target > 1) {
+        issue(mut job, line, "profile-tool-conflict", code, "tool, requests, changes, material")
+        opaque(mut s, mut job)
+        return
+    }
+    if s.pending is .Some(index) {
+        pair(index, v.target, line, mut s, mut job)
+        return
+    }
+    let previous = active(s, job)
+    let kind = transition(previous, v.target, v.check, s.tool_gap)
+    if kind == "change" { job.changes += 1 }
+    activate(v.target, mut s, mut job)
+    s.tool_gap = false
+    if canvas {
+        job.request_count += 1
+        if s.slot is .Some(slot) { record_request(v, kind, line, slot, mut job) }
+        s.pending = .Some(job.selections.len())
+    }
+    job.selections.push(SelectionEvent {
+        line, layer: s.cursor.layer, branch: s.branch, previous, target: v.target, kind,
+        source: if canvas { "M6211" } else { "T" }, request_nm: v.length,
+    })
+}

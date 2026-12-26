@@ -1,0 +1,175 @@
+namespace kessho
+
+@derive(Eq, Copy)
+pub enum Action { Include, Skip, Unknown }
+
+@derive(Eq, Copy)
+pub enum TowerPolicy { Profile, Include, Skip, Unknown }
+
+@derive(Copy)
+pub struct Frame {
+    pub index: u64,
+    pub parent_action: Action,
+    pub parent_tower: u64,
+}
+
+pub fn resolve_tower(policy: TowerPolicy, mut job: Job) -> Action {
+    if policy == .Include {
+        job.tower_basis = "explicit-include"
+        return .Include
+    }
+    if policy == .Skip {
+        job.tower_basis = "explicit-skip"
+        return .Skip
+    }
+    if policy == .Profile && fact(job, "enable_prime_tower") == "1" &&
+        fact(job, "support_mms") == "1" &&
+        fact(job, "printer_model") == "Elegoo Centauri Carbon 2" &&
+        fact(job, "printer_settings_id") == "Elegoo Centauri Carbon 2 0.4 nozzle" &&
+        fact(job, "nozzle_diameter") == "0.4" {
+        job.tower_basis = "profile-include"
+        return .Include
+    }
+    .Unknown
+}
+
+priv fn predicate(label: str, b: str, tower: Action) -> Action {
+    if label == "WIPE_TOWER" && b.is_empty() { return tower }
+    if label == "MACHINE_MODEL" && b.len() == 1 {
+        return if b == "C" { .Include } else { .Skip }
+    }
+    .Unknown
+}
+
+pub fn condition(move args: str, end: bool, line: u64, mut s: State, mut job: Job) {
+    let at: u64 = 0
+    let a = word(args, mut at)
+    let b = word(args, mut at)
+    if !a.starts_with("A=") || a.len() <= 2 || a.len() > 64 || at != args.len() ||
+        (!b.is_empty() && (!b.starts_with("B=") || b.len() <= 2 || b.len() > 64)) {
+        invalid(mut job, line, "malformed-condition")
+        return
+    }
+    let label = a[2..]
+    if end {
+        let n = s.frames.len()
+        if n == 0 {
+            invalid(mut job, line, "unexpected-end")
+            return
+        }
+        let frame = s.frames[n-1]
+        if job.branches[frame.index].label != label || !b.is_empty() {
+            invalid(mut job, line, "mismatched-end")
+            return
+        }
+        job.branches[frame.index].end_line = line
+        s.branch = job.branches[frame.index].parent
+        s.tower = frame.parent_tower
+        s.action = frame.parent_action
+        s.frames.truncate(n-1)
+        if label == "WIPE_TOWER" && job.branches[frame.index].outcome == "include" &&
+            s.cursor.feature_line > job.branches[frame.index].line && feature_group(s.cursor.feature) == "tower" {
+            s.cursor.feature = "Unknown"
+            s.cursor.feature_line = 0
+        }
+        return
+    }
+    if s.frames.len() >= DEPTH_MAX || job.branches.len() >= EVENT_MAX {
+        invalid(mut job, line, "condition-limit")
+        return
+    }
+    let value = if b.is_empty() { "" } else { b[2..].clone() }
+    let parent_tower = s.tower
+    let verdict = if (s.cura || s.prusa) && label != "WIPE_TOWER" { Action.Unknown }
+        else { predicate(label, value, s.tower_action) }
+    let action = if s.action == .Skip || verdict == .Skip { Action.Skip }
+        else if s.action == .Unknown || verdict == .Unknown { Action.Unknown }
+        else { Action.Include }
+    let outcome = match action { .Include => "include", .Skip => "skip", .Unknown => "unknown" }
+    if action == .Unknown {
+        issue(mut job, line, "unknown-condition", label, "branch-dependent fields")
+    } else if label == "WIPE_TOWER" && s.action != .Skip {
+        if !s.noted_tower {
+            s.noted_tower = true
+            issue(mut job, line, "tower-assumption", label, "changes, material, geometry, time")
+        }
+        if action == .Include { s.tower = line }
+    }
+    s.frames.push(Frame { index: job.branches.len(), parent_action: s.action,
+        parent_tower })
+    job.branches.push(Branch { line, label: label.clone(), parent: s.branch, outcome })
+    s.action = action
+    s.branch = line
+}
+
+pub fn forget_tool(mut s: State, mut job: Job) {
+    s.slot = .None
+    // A preceding anonymous G92 may belong to the conditional channel.
+    s.initial_e = .None
+    s.pending = .None
+    s.tool_gap = true
+    job.changes_known = false
+    job.requests_known = false
+}
+
+pub fn opaque(mut s: State, mut job: Job) {
+    forget_tool(mut s, mut job)
+    lose_modes(mut s, mut job)
+    s.mm = false
+    s.cursor.feature = "Unknown"
+    s.cursor.feature_line = 0
+}
+
+// Join “not executed” with “may have executed”. Keep separate facts unless
+// the skipped command can modify them. Never add a speculative move.
+pub fn uncertain(code: str, args: str, line: u64, mut s: State, mut job: Job) {
+    if passive(code) || heater(code) || code == "G4" { return }
+    if code == "G20" || code == "G21" {
+        if code == "G20" { lose_units(mut s, mut job) }
+    } else if code == "G2" || code == "G3" {
+        // Either arm may end at an unknown point/feed. Only an E-bearing
+        // arc can change the channel's extrusion coordinate and debt.
+        arc(code, args, line, mut s, mut job)
+    } else if code == "G28" || code == "G180" || code == "BED_MESH_CALIBRATE" {
+        lose_position(mut s)
+        job.motion_known = false
+    } else if tool_word(code) || code == "M6211" {
+        forget_tool(mut s, mut job)
+        issue(mut job, line, "conditional-selection", code, "changes, requests, tool")
+    } else if code == "G90" || code == "G91" {
+        s.absolute = .None
+        if s.single { s.absolute_e = .None }
+    } else if code == "M82" || code == "M83" {
+        s.absolute_e = .None
+    } else if code == "G0" || code == "G1" || code == "G92" {
+        let .Some(p) = axes(args) else {
+            opaque(mut s, mut job)
+            return
+        }
+        if code == "G92" && p.f.is_some() {
+            lose_modes(mut s, mut job)
+            issue(mut job, line, "invalid-parameter", code, "geometry, material, time")
+            return
+        }
+        if p.x.is_some() || p.y.is_some() || p.z.is_some() || args.is_empty() {
+            lose_position(mut s)
+            job.motion_known = false
+        }
+        if p.f.is_some() { s.feed = .None }
+        if p.e.is_some() || args.is_empty() {
+            lose_extrusion(mut s, mut job)
+            issue(mut job, line, "conditional-extrusion", code, "material, recovery")
+        }
+    } else { opaque(mut s, mut job) }
+}
+
+pub fn finish_conditions(s: State, mut job: Job) {
+    for f in s.frames {
+        let line = job.branches[f.index].line
+        issue(mut job, line, "unclosed-condition", "SET_CONDITION", "branch-dependent fields")
+        job.advances_known = false
+        job.changes_known = false
+        job.requests_known = false
+        job.motion_known = false
+    }
+}

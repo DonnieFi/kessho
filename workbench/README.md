@@ -1,0 +1,270 @@
+# Kessho 結晶 · local workbench
+
+The workbench uses the [native Blood application](../engine/README.md) as its
+only analyzer. Build it with `tools/check` first. Use Node 24.4+ with the
+locked dependencies (`npm ci --prefix workbench --ignore-scripts --no-audit
+--no-fund`). Run `npm test --prefix workbench` for the local tests.
+
+## Studio · prepare an STL, slice locally, inspect and compare
+
+The desktop can also open on an empty plate. The optional Studio host uses
+the same offline inspector, native analyzer and receipt format. Start it with:
+
+    node workbench/host.mjs --studio --preset .local/ender3.ini --vortex
+
+See [setup](../docs/setup.md#reproduce-the-vortex-demo) to derive the local profile (SHA-256
+36b36d217d83f32de1fdf038b209138ba0a0edfc271a181b8b05941c64f83a9f).
+Omit `--preset` and its value for geometry and inspection only. Omit `--vortex`
+unless you generated the original example. Offline tools are the default;
+add `--local-ai` to opt into local model advice. The plain host invocation
+below is the inspector.
+
+1. **Open STL** or drop a single regular ASCII or binary STL (8 MiB limit).
+   Units are assumed to be mm. Dragging changes the camera, not the part.
+   Edit the axis fields or use **Ask Kessho**. Choose **Apply change** to
+   accept a proposal. Undo/redo keeps up to 50 edits. Save STL writes a new
+   geometry-only mesh, centred in X/Y and seated at zero. It doesn't repair
+   the mesh or modify the original. The flat-pose heuristic tries six
+   axis-aligned directions plus the current pose, preferring lower height
+   then more coplanar triangle area. Neither result predicts adhesion.
+2. **Slice plate** materializes that precise pose again on the host.
+   The host invokes an isolated, independent system PrusaSlicer 2.9.2 via
+   Bubblewrap on Linux, not an LLM or a native Blood slicing algorithm.
+   Ender-3, PLA, 0.40 mm nozzle, 0.20 mm first layer. Available layer heights
+   0.15/0.20/0.25 mm; infill 10/15/20/30 percent; supports on/off. Envelope
+   215 × 215 × 250 mm is a conservative part check, not print clearance.
+   Check slice.mjs for the version, profile and resolved-setting guards.
+   The optional real tests use KESSHO_SLICER_PRESET pointing to this file.
+   The analyzer also limits a job to 100,000 moves and 250,000 lines. A
+   generated export can reach those limits well below 8 MiB. Failed slices
+   leave the STL and earlier accepted slices in place.
+3. **Inspect** reads unchanged output bytes with Blood. Play layers, choose
+   Cutaway, click a strand, press S. **Ask** returns to the matching pose to
+   ask about the slice. Back in **Prepare**, change one setting, slice again
+   and **Compare**. A revision without a corresponding slice has no estimate.
+   Up to four recent slices are kept in this window. Changes can affect
+   geometry, settings and estimates; attribution isn't implied.
+4. **Save G-code** deliberately saves a byte-identical external slicer export
+   for review only, after a separate confirmation. **Export report** writes
+   the unmodified native JSON plus a separate .transfer.json when there is
+   a local slice. It records original, posed, preset, program and G-code
+   hashes, requested and resolved settings and the receipt hash. Review
+   partial analysis and unknown commands. No printer connection or start
+   command is provided. Existing files are never overwritten.
+
+### Ask Kessho and external agents
+
+Examples: “Will it fit?”, “What’s the size?”, “Lay it flat”, “Rotate X by
+90°”, “Use 0.15 mm layers”, “Set infill to 20%”, “How many layers?”. Facts
+and edit previews are calculated by tools, not taken from model prose.
+The optional local advisor runs Qwen 3.5 (qwen3.5:9b) through an existing
+Ollama on 127.0.0.1:11434. No model download, service start or cloud API.
+It gets the question, a bounded recent dialogue and numerical model summary
+only. As with any prompt, don't include secrets. Its guidance may be wrong.
+Choose **Offline tools** to prevent model calls. Exact commands, pose math,
+slicing and inspection don't need the model.
+
+For an agent, install the optional dependencies in workbench/agent using
+npm ci --prefix workbench/agent --ignore-scripts --no-audit --no-fund.
+Register a stdio command in your own client (no shared server needed):
+
+    node /absolute/path/workbench/agent/server.mjs /absolute/path/to/part.stl
+
+The operator chooses a single regular, non-symlink STL at startup.
+**describe_model** returns a geometry summary. **preview_change** accepts
+an action such as {"op":"lay_flat"} and, optionally, a checked starting
+plan in *from*. To match an edited pose, select **Agent proposal → Share
+context** and use the summary's plan. Paste the returned *proposal* object,
+not the whole response, to preview it on the desktop. A stale fingerprint
+or different plan is rejected. The two tools cannot save, apply, slice,
+arbitrarily read files or send to a printer. For accessibility clients
+already driving this window, window.kesshoAgent.snapshot() and
+.propose(packet) expose the same review boundary without a listening port.
+Do not grant agents general desktop control just to use this interface.
+
+## Why this host
+
+The actual v0.0.23 file-based entry point failed a wasm32-wasip1 build on
+missing filesystem operations (including fstat, pread, close). That is not a
+claim that a pure reader cannot be ported. The toolkit's native UI needs a
+compatible wgpu-native v29 unavailable on the test host. A sandboxed Chrome
+spike supported local WebGL2 and passed a real two-job receipt through a
+Playwright binding with no server. Chose that route over a second analyzer or
+a permanently listening socket. Three.js (MIT) and Playwright (Apache-2.0)
+are pinned local rendering and automation dependencies only.
+
+The bridge sends one or two immutable byte sequences to the native process
+through stdin, verifies returned SHA-256 identities, rule/schema and cardinality,
+and retains only the latest unmodified JSON for export. The browser cannot
+provide executable or output paths. Limits: 8 MiB per file, 30 s analyzer
+timeout, 96 MiB output ceiling. A nonzero native status can carry usable
+evidence; invalid sides must not become zero or be drawn as valid plans.
+
+## Run
+
+Use a desktop Linux account with a functional Chrome sandbox, WebGL2 and
+Google Chrome stable (tested on Chrome 159). Install DejaVu Sans Mono and Noto
+Sans CJK JP for the reference typography. The setup command obtains the
+locked Node dependencies and verifies [Inter](../tools/install-workbench);
+never run an untrusted browser with its sandbox disabled.
+
+```sh
+tools/install-workbench     # online setup only
+tools/check                 # pinned Blood environment; see docs/preflight.md
+tools/check-workbench       # no printer, network service or external uploads
+node workbench/host.mjs --output private/receipts
+```
+
+Output path is chosen by the local operator, not by the page. The default is
+Downloads/Kessho. Save writes a new mode-0600 JSON file without overwriting an
+existing one. Input filenames are display labels, not model, pose or hardware
+identities. Browser resources are fulfilled from a fixed in-process allowlist
+under an invalid origin in an offline, ephemeral context. No HTTP listener.
+Chrome and the local OS remain trusted desktop dependencies. Close the window
+to stop. Keep exports, application captures and logs outside version control.
+
+- Drop a plain G-code file or select two in A/B order. Switch the left scenario
+  card, replace one side, or open the **synthetic** trace with no files.
+  Archives, projects and binary streams are not supported.
+- **Print setup → Analysis settings** has separate slicer and printer choices
+  for A and B. Leave them on Detect unless you know a missing printer.
+  Explicit choices check the original bytes, never convert or reslice them.
+  A conflict blocks the affected view; use **Review import options** to
+  correct the setting without losing the other input. See the
+  [tested import combinations](../engine/README.md#import-profiles).
+- No personal jobs or cached receipts ship in this checkout. The browser
+  decompresses large responses locally; **Export report** saves the exact
+  native bytes. Design studies and Workshop are not live features.
+  Start with `--studio` for functional Prepare.
+- Inspect: drag to orbit, Shift/right drag to pan, scroll to zoom. On a focused
+  canvas use arrow keys, Shift, +/− and 0. Solid is the whole supported bead
+  drawing; Toolpaths shows up to the selected marker. Cutaway moves a model-X
+  section plane, showing the selected layer on the cut side. Colours are
+  styling, not verified filament colours. The scale follows the camera.
+- Click a strand or use S for exact line navigation; E lists logical events;
+  W shows findings; F filters features and tools. Layer numbers are **not**
+  array indexes. Use brackets or the timeline; Play is a visual sweep,
+  not time simulation. Click the inspector settings for scope and conditions.
+  The layer ledger, job quantities and exported receipt remain unfiltered.
+- Explicit E contributions render as stylized rounded strands. A close-up of
+  the model is the default when available; use the plate selector for the
+  tower or whole plate. Hidden command effects, E-only events and unresolved
+  paths are not invented as XYZ geometry. The floor shading only aids framing.
+  Tool selections have no fabricated location: the highlight, if present,
+  marks the next resolved positive segment before the next logical selection.
+  Inspect the event and its paired line separately.
+- Print setup settings allow optional illustrative CAD/kg for logical tools
+  0 and 1, tower policy and local display labels. Apply invokes Blood again.
+  No measurements, inventory changes, score or print recommendation.
+
+## Compare
+
+With two valid jobs select Compare. Each side starts with the model when
+available and shows its own source identity. Select a side to filter it, click
+a difference to see the evidence class, both raw values, source ranges,
+assumptions and affected fields. The + opens the full difference list:
+requested lengths are **not** part of the explicit-E amount. No measurement
+is available. An unavailable amount stays unknown even when other metrics
+can still be compared. Profile comparison explains missing and different
+declarations. Identical declarations do not prove a controlled experiment.
+
+Orbit, pan and zoom link in normalized viewport space. Each camera centers
+and fits its own scope, with the same plate axes by default. For a **known**
+on-edge B pose, the camera menu offers an explicit −90° X display rotation
+about the centered model. This does not assert a rigid mesh registration,
+modify a command or align layers. Select **Reset model views** to reset both.
+The two height scrubbers remain independent. Native occurrence, not layer ID,
+drives clipping. If either file lacks layer markers or has a change without a
+layer, both change tracks switch to relative source-line positions. Events
+after the first marker without a known layer are labelled **Unlayered**.
+Select a red change mark or use Events by keyboard; amber
+marks and the paired source labels highlight only a link supplied by Blood.
+Without one, the other selection clears. Event links are logical ordinals
+and directions, not physical or geometric matches. Click Open in Inspect for
+the current side. No automatic motion. Reduced-motion settings are honored.
+
+The scene indexes native motion by source line, preserves absolute endpoints
+and packs visible instances into typed arrays. No path joins an unknown
+endpoint. GPU selection rerenders a 3×3 window with the same clip and depth
+test, encoding the original line number instead of colour. Scale and strand
+thickness are presentation choices. Source lookup works without WebGL;
+receipts and costs are **never** computed from rendered vertices.
+
+### Real-export gate (opt-in, not CI)
+
+After local [regeneration and independent annotation](../experiments/cc2),
+set `PAIR` to the sealed generator directory, `ANNOTATIONS` to separate
+reviewed expectations and `NEW` to a **nonexistent private** output path.
+
+```sh
+python3 -B tests/replay.py --pair "$PAIR" --lock "$ANNOTATIONS/replay.lock.json"
+node workbench/verify-pair.mjs "$PAIR" "$ANNOTATIONS" "$NEW"
+```
+
+Use the [reviewed lock shape](../docs/verification.md) and independent files
+`A.expected.json`, `B.expected.json`. Required arrays, in source order:
+
+- `selections`: [line, confirmation line, previous tool or null, target,
+  layer (0 before the model), Z mm or null, initial/repeat/change, L mm,
+  branch opener or 0]. Initial is the independent term for a native load.
+- `tower`: [opening, closing] inclusive line pairs.
+- `terms`: [line, tool, signed E mm, fresh advance mm], from independent
+  high-water arithmetic. Store decimals as strings. Also record input
+  `sha256` and `declared_s`. Do **not** bootstrap these files from Kessho.
+
+The gate is for this controlled experiment, not arbitrary job pairs. It
+checks identity before opening the files; selects both initial loads, repeats,
+first changes and B's last change; checks exact branch and confirmation
+lines, heights and warnings; reconciles linked positive paths and the unknown
+tower alternative; and requires the exported priced JSON to be byte-identical
+to native output. Ten 1600×1000 PNGs, a private evidence record and the
+actual receipt stay in the fresh directory. Do not upload those files.
+
+## Large files and text access
+
+Press V or use the text-path tool in Inspect for paged, keyboard-selectable
+resolved paths. This view also activates if WebGL2 is unavailable. S still
+opens the full source. Large scenes initially display a marked sample with
+exact line IDs during interaction. The complete drawing returns after
+settling. Sampling never changes the report. See [measured targets and
+limitations](../docs/view-budget.md).
+
+### Play layers
+
+In Inspect, choose Toolpaths and use Home on the layer slider to return to
+the first marker. Select **Play layers** (or Space with the stage focused).
+The display sweeps along resolved paths in source order, weighted by their
+length within a layer. Speed is 0.5×, 1×, 2× or 4×; 1× means 420 ms per
+layer, **not** printer time. Gaps remain gaps. Pause preserves the position
+inside a strand. Dragging the slider goes directly to a marker. A hidden
+tab pauses playback; reduced motion uses whole-layer steps.
+
+On software WebGL, a moving preview uses simpler strand shading. Finished
+layers may be retained with their depth while the camera is stationary.
+Changing direction, projection, filters or size invalidates incompatible
+state. Picking always uses native source IDs. The detailed mesh returns
+after motion settles. Layer counts, quantities and exported bytes never
+depend on the mesh, camera, display speed or filter.
+
+### Step through a plan
+
+Use Replay (R) in Inspect. The cursor follows the source order of native
+moves, markers, tool events, temperatures, requested dwells, conditions
+and findings. Brackets step backwards/forwards, the slider seeks, and the
+play control starts or pauses. Switch tracks to isolate a kind of event.
+The first view includes the plate, not just the model. A motion line
+reveals its role, logical tool, feed if known and original text; blue is
+motion without a confirmed advance. Setpoints are not sensor readings.
+
+Playback displays a number of **events per second**, not machine dynamics.
+At higher rates it can advance multiple events per frame; the selected
+track pauses on an unknown heater wait, unresolved condition or unknown
+dwell. Use single-step for exact intervening records. Motion estimates
+shows the native job-wide idealizations, separate dwell requests and unknown
+waits. No flow, strength or observed duration is inferred. The inspector's
+layer and job totals always refer to the original receipt. Exiting replay
+restores the previous view. Opening a dialog pauses progression.
+
+The opt-in real gate also checks **20 direct jumps** (both sides of every
+metric with contributions), including byte identity, the initially selected
+line without manually retyping it and exact original source text.

@@ -1,0 +1,49 @@
+namespace kessho
+
+test "a bare command in a comment-only configuration gap is not harmless" {
+    let start = "T0\nM83\n;TYPE:Outer wall\nG1 E2\n; CONFIG_BLOCK_START\n"
+    let end = "\n; CONFIG_BLOCK_END\nG1 E3"
+    let clean = analyze("$start; machine_start_gcode = T1$end")
+    assert clean.advances_known && clean.advance_nm == 5*MM
+    for body in ["G1 E20", "T1", "M6211 A1 T1 L200", "M83"] {
+        let j = analyze("$start$body$end")
+        assert j.state == "partial" && !j.advances_known && !j.changes_known && !j.requests_known
+        assert j.issues.any { i => i.code == "inert-config" && i.line == 6 && !i.command.is_empty() }
+        assert j.moves.len() == 1 && j.advance_nm == 2*MM
+        let d = compare(clean, j)
+        assert d.advance_nm.is_none() && d.changes.is_none() && d.part_nm.is_none()
+    }
+}
+
+test "layer zero consumes the pending height and cannot lend it to a later marker" {
+    let j = analyze("T0\n;Z:4\n;LAYER:0\n;LAYER:2")
+    assert j.layers.len() == 1 && j.layers[0].z_nm.is_none() && j.layers[0].z_line == 0
+}
+
+test "a superseded or contradictory height never becomes a confident layer Z" {
+    let j = analyze("T0\n;LAYER_CHANGE\n;Z:.2\n;LAYER_CHANGE\n;LAYER:1\n;Z:.4\n;Z:.5\n;LAYER:2")
+    assert j.layers.len() == 2 && j.layers[0].z_nm.is_none() && j.layers[1].z_nm.is_none()
+    assert j.issues.any { i => i.line == 2 && i.code == "missing-layer" }
+    assert j.issues.any { i => i.line == 7 && i.code == "conflicting-height" }
+}
+
+test "material before a missing numbered layer does not inflate its predecessor" {
+    let j = analyze("T0\nM83\n;LAYER:1\n;TYPE:Outer wall\nG1 E2\n;LAYER_CHANGE\n;Z:.4\n;TYPE:Inner wall\nG1 E3\n;LAYER:2\nG1 E4")
+    assert j.advances_known && j.advance_nm == 9*MM
+    assert j.layers[0].advance_nm == 2*MM && j.layers[1].advance_nm == 4*MM
+    assert j.unlayered_nm == 3*MM && j.moves[1].layer == 0
+    assert j.issues.any { i => i.line == 9 && i.code == "ambiguous-layer" }
+}
+
+test "uncertain region markers do not certify a stale feature or layer" {
+    let start = "T0\nM83\n;LAYER:1\n;TYPE:Outer wall\nG1 E1\nSET_CONDITION A=FLAG\n"
+    let end = "\nSET_CONDITION_END A=FLAG\nG1 E2"
+    let role = analyze("$start;TYPE:Prime tower$end")
+    assert role.advances_known && role.advance_nm == 3*MM && role.unclassified_nm == 2*MM
+    assert role.part_nm == MM && role.tower_nm == 0 && role.moves[1].layer == 1
+    assert compare(role, role).part_nm.is_none()
+    let layer = analyze("$start;LAYER:2$end")
+    assert layer.unlayered_nm == 2*MM && layer.layers.len() == 1 && layer.part_nm == 3*MM
+    let note = analyze("$start; plain note$end")
+    assert note.layers[0].advance_nm == 3*MM && note.part_nm == 3*MM
+}

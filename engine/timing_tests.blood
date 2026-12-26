@@ -1,0 +1,25 @@
+namespace kessho
+
+test "3-4-5 mm at 600 mm/min, dwell and heater waits are independent" {
+    let j = analyze("G92\nG1 X3 Y4 F600\nG4 P250\nG4 S1\nM109 S210\n; estimated printing time (normal mode) = 5m")
+    assert j.timing.distance_mm == 5.0 && j.timing.feed_s == 0.5
+    assert j.timing.rest_s == 0.51
+    assert j.timing.requested_dwell_s == 1.25 && j.timing.heater_waits == 1
+    assert j.declared_s == .Some(300) && j.measured_s.is_none()
+}
+
+test "short moves accelerate; a rest corner is two triangles" {
+    let j = analyze("G92\nG1 X.1 F6000\nG1 Y.1")
+    assert j.timing.segments == 2
+    assert j.timing.feed_s == 0.002
+    assert j.timing.rest_s > 0.039999 && j.timing.rest_s < 0.040001
+    let straight = analyze("G92\nG1 X.2 F6000")
+    assert straight.timing.rest_s < j.timing.rest_s
+}
+
+test "missing feed, invalid geometry and E-only commands do not invent duration" {
+    let j = analyze("M83\nT0\nG1 E1\nG1 X1 Y0 Z0\nG1 X2\nG1 X12 F600\nG4 Q5")
+    assert j.timing.segments == 1 && j.timing.unresolved == 2 && j.timing.e_only == 1
+    assert j.timing.feed_s == 1.0 && !j.motion_known
+    assert j.issues.any { e => e.code == "unknown-dwell" }
+}

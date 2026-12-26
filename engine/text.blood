@@ -1,0 +1,107 @@
+namespace kessho
+
+pub fn mm(value: i64) -> str {
+    let out = ""
+    std.text.push_f64_trimmed(mut out, value.to_f64() / 1000000.0, 6)
+    out
+}
+
+pub fn quantity(v: Option<f64>) -> str {
+    if v is .Some(n) {
+        let out = ""
+        std.text.push_f64_trimmed(mut out, n, 6)
+        return out
+    }
+    "unknown"
+}
+
+priv fn summary(j: Job, mut out: str) {
+    if j.state == "invalid" {
+        out.push("Unsupported or invalid input. No reliable totals.\n")
+        return
+    }
+    let changes = if j.changes_known { "${j.changes}" } else { "unknown" }
+    out.push("Plan: $changes logical changes, ${j.layers.len()} layers, ${j.moves.len()} moves; tower: ${j.tower_basis}\n")
+    let status = if j.advances_known { "derived" } else { "partial; total unknown" }
+    out.push("Explicit advance ($status) ${mm(j.advance_nm)} mm: part ${mm(j.part_nm)}, support ${mm(j.support_nm)}, tower ${mm(j.tower_nm)}, other ${mm(j.other_nm)}, unclassified ${mm(j.unclassified_nm)}\n")
+    let labels = if j.requests_known { "written only" } else { "incomplete" }
+    out.push("M6211 ($labels, not additive): load ${mm(j.load_nm)}, change ${mm(j.change_nm)}, repeat ${mm(j.repeat_nm)} mm\n")
+    out.push("Estimated explicit advance: ${quantity(j.estimated_g)} g; price ${quantity(j.priced)} ${j.currency} (${j.pricing})\n")
+    for t in j.tools {
+        if !t.debt_known {
+            out.push("  T${t.id} advance unknown; recovery gap; ${mm(t.advance_nm)} mm supported subtotal only\n")
+        } else {
+            out.push("  T${t.id} advance ${mm(t.advance_nm)} mm; estimated ${quantity(t.estimated_g)} g; rate ${quantity(t.price_per_kg)} ${t.currency}/kg\n")
+        }
+    }
+    for b in j.buckets {
+        out.push("  L${b.first}–${b.last} T${b.tool} ${b.feature}: ${mm(b.advance_nm)} mm\n")
+    }
+    for f in j.facts {
+        if f.key == "import_printer" || f.key == "import_slicer" {
+            let basis = if f.line == 0 { "user choice" } else { "L${f.line}" }
+            out.push("  $basis profile ${f.key}: ${f.value}\n")
+        }
+        if f.key == "normal_time" || f.key == "total_g" || f.key == "changes" ||
+            f.key == "printer_settings_id" || f.key == "print_settings_id" ||
+            f.key == "slicer" || f.key == "used_mm" || f.key == "declared_filament" ||
+            f.key == "declared_volume_mm3" || f.key == "target_machine" {
+            out.push("  L${f.line} declared ${f.key}: ${f.value}\n")
+        }
+    }
+    let feed = std.text.fmt_f64_fixed(j.timing.feed_s, 3)
+    let rest = std.text.fmt_f64_fixed(j.timing.rest_s, 3)
+    out.push("Motion only: $feed s ideal feed / $rest s rest-to-rest; ${j.timing.unresolved} XYZ gaps; not job ETA\n")
+    for e in j.selections {
+        if e.kind == "confirm" { continue }
+        let requested = if e.request_nm is .Some(v) { "${mm(v)} mm" } else { "absent" }
+        out.push("  L${e.line} layer ${e.layer} ${e.kind} T${e.target} request $requested")
+        if e.pair > 0 { out.push(" · paired L${e.pair}") }
+        out.push("\n")
+    }
+}
+
+pub fn render(report: Report) -> str {
+    let out = "${report.analyzer} · ${report.schema} · ${report.rules}\n${report.scope}\n"
+    for i in 0..report.jobs.len() {
+        let j = report.jobs[i]
+        let label = if i == 0 { "A" } else { "B" }
+        out.push("\n$label [${j.state}] SHA-256 ${j.sha256} · ${j.byte_count} bytes · ${j.lines} lines\n")
+        summary(j, mut out)
+        for item in j.issues {
+            out.push("  ${item.severity} L${item.line} ${item.code} ${item.command}: ${item.affects}\n")
+        }
+        if j.suppressed > 0 { out.push("  ${j.suppressed} further diagnostics suppressed\n") }
+    }
+    if report.comparison is .Some(d) { contrast(d, mut out) }
+    out.push("No printer access. Measurements: unknown.")
+    out
+}
+
+priv fn units(n: Option<i64>, suffix: str) -> str {
+    if n is .Some(v) { return "$v $suffix" }
+    "unknown"
+}
+
+priv fn scaled(n: Option<i64>, suffix: str) -> str {
+    if n is .Some(v) { return "${mm(v)} $suffix" }
+    "unknown"
+}
+
+priv fn contrast(d: Comparison, mut out: str) {
+    out.push("\nB - A · ${d.profiles}\n")
+    if d.same_bytes { out.push("Identical input bytes.\n") }
+    for key in d.different { out.push("  differs: $key\n") }
+    if !d.missing.is_empty() { out.push("  incomplete: ${std.text.join(d.missing, ", ")}\n") }
+    let changes = units(d.changes, "changes")
+    let time = units(d.declared_s, "s")
+    let mass = scaled(d.declared_micro_g, "g")
+    let advance = scaled(d.advance_nm, "mm")
+    let tower = scaled(d.tower_nm, "mm")
+    let request = scaled(d.change_nm, "mm")
+    out.push("Derived: $changes · advance $advance · tower $tower\n")
+    out.push("Declared: change requests $request · slicer duration $time · slicer mass $mass\n")
+    out.push("Estimated on explicit advance: ${quantity(d.estimated_g)} g · ${quantity(d.priced)} ${d.currency}\n")
+    for item in d.links { out.push("  Related event: A L${item.a} ↔ B L${item.b}\n") }
+    out.push("${d.verdict}\n")
+}

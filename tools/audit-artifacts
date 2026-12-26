@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Review the Git index, not untracked local captures or the working copy."""
+from hashlib import sha256
+from pathlib import PurePosixPath
+import re
+import subprocess
+import sys
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+pinned = {}
+for line in git("show", ":tools/reviewed.sha256").decode().splitlines():
+    digest, name = line.split("  ", 1)
+    pinned[name] = digest
+
+source = {".md", ".blood", ".py", ".sh", ".cjs", ".mjs", ".js", ".scad",
+          ".html", ".css", ".yml", ".yaml", ".toml", ".sha256"}
+metadata = {".beads/issues.jsonl", ".beads/metadata.json", ".claude/settings.json",
+            ".codex/hooks.json"}
+private = {"private", "captures", "fixtures", "node_modules", "baselines", ".local",
+           "build", "evidence", ".env", "preview", "annotations"}
+
+
+def reason(name, mode, oid):
+    path = PurePosixPath(name)
+    if mode not in ("100644", "100755") or private.intersection(path.parts):
+        return "not a reviewed source path"
+    if name in pinned:
+        if sha256(git("cat-file", "blob", oid)).hexdigest() != pinned[name]:
+            return "reviewed bytes changed"
+        return None
+    if name not in metadata and path.suffix not in source and path.name != ".gitignore":
+        if path.parent.as_posix() not in ("tools", ".beads/hooks") or path.suffix:
+            return "unreviewed artifact type"
+    if int(git("cat-file", "-s", oid)) > 1024 * 1024:
+        return "unreviewed large text"
+    data = git("cat-file", "blob", oid)
+    marker = rb"(?m)^\s*;\s*(HEADER|EXECUTABLE|CONFIG)_BLOCK_START\b"
+    if b"\0" in data or re.search(marker, data):
+        return "binary or slicer content"
+    return None
+
+
+blocked = []
+records = git("ls-files", "--stage", "-z").split(b"\0")[:-1]
+for entry in records:
+    fields, name = entry.decode().split("\t", 1)
+    mode, oid, stage = fields.split()
+    problem = reason(name, mode, oid) if stage == "0" else "unmerged path"
+    if problem:
+        blocked.append(f"{name!r}: {problem}")
+if blocked:
+    sys.exit("Quarantine; review before staging:\n" + "\n".join(blocked))
+print(f"artifact inventory: {len(records)} index entries checked")

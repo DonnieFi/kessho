@@ -1,0 +1,204 @@
+namespace kessho
+
+// Choices validate declarations, not a request to re-slice. No profile grants
+// permission to contact hardware. A line of zero denotes a user assumption.
+pub struct ImportChoice {
+    pub slicer: str = "auto",
+    pub printer: str = "auto",
+}
+
+pub fn known_slicer(v: str) -> bool {
+    v == "auto" || v == "elegoo" || v == "cura" || v == "prusa"
+}
+
+pub fn known_printer(v: str) -> bool {
+    v == "auto" || v == "cc2" || v == "ender3" || v == "neptune3" || v == "s5" || v == "s7"
+}
+
+priv fn where_fact(job: Job, key: str) -> u64 {
+    for f in job.facts { if f.key == key { return f.line } }
+    0
+}
+
+priv fn family(v: str) -> view str {
+    if v == "Cura_SteamEngine 5.0.0" { return "cura" }
+    if prusa_version(v) { return "prusa" }
+    if v == "ElegooSlicer 1.5.3.5" || v.starts_with("ElegooSlicer 1.5.3.5 on ") { return "elegoo" }
+    ""
+}
+
+priv fn machine(v: str) -> view str {
+    match v {
+        "ENDER3" | "Ender 3 Custom Start G-code" | "Creality Ender-3" |
+        "Creality Ender-3 (0.4 mm nozzle)" => "ender3",
+        "NEPTUNE3" | "Elegoo Neptune-3" => "neptune3",
+        "Ultimaker S5" => "s5",
+        "Ultimaker S7" => "s7",
+        "Elegoo Centauri Carbon 2" | "Elegoo Centauri Carbon 2 0.4 nozzle" | "CC2" => "cc2",
+        _ => "",
+    }
+}
+
+priv fn bind_printer(choice: ImportChoice, legacy: bool, mut job: Job) -> str {
+    let value = ""
+    let line: u64 = 0
+    for f in job.facts {
+        if f.key != "printer_model" && f.key != "target_machine" &&
+           f.key != "printer_hint" && f.key != "printer_settings_id" { continue }
+        let id = machine(f.value)
+        if id.is_empty() {
+            if f.key == "printer_settings_id" || f.value == "ULTIMAKERSline" { continue }
+            invalid(mut job, f.line, "unsupported-printer")
+            return ""
+        }
+        if (!value.is_empty() && value != id) ||
+            (choice.printer != "auto" && choice.printer != id) {
+            invalid(mut job, f.line, "printer-conflict")
+            return ""
+        }
+        value = id.to_owned()
+        line = f.line
+    }
+    if value.is_empty() && choice.printer != "auto" { value = choice.printer.clone() }
+    if value.is_empty() {
+        invalid(mut job, 0, "choose-printer")
+        return ""
+    }
+    // Keep sealed CC2 facts stable, but expose any manual assumption.
+    if !legacy || line == 0 { record(mut job, line, "import_printer", value.clone()) }
+    if line == 0 { issue(mut job, 0, "assumed-printer", value, "operator choice; no file declaration") }
+    value
+}
+
+priv fn cura_time(mut job: Job) {
+    if where_fact(job,"cura_unset_min_x") > 0 && where_fact(job,"cura_unset_max_x") > 0 {
+        let time = where_fact(job,"cura_time_s")
+        let line = if time > 0 { time } else { where_fact(job,"cura_unset_min_x") }
+        issue(mut job,line,"placeholder-header","Cura","slicer time and filament; unfinished bounds")
+        job.declared_s = .None
+        return
+    }
+    for key in ["cura_time_s","griffin_time_s"] {
+        let line = where_fact(job, key)
+        if line == 0 { continue }
+        let seconds = index_value(fact(job,key), 31536000)
+        if seconds.is_none() || where_fact(job,"normal_time") > 0 {
+            issue(mut job, line, "invalid-declaration", key, "slicer duration")
+            job.declared_s = .None
+            return
+        }
+        let v = fact(job,key).to_owned()
+        record(mut job,line,"normal_time", "${v}s")
+        job.declared_s = seconds
+    }
+}
+
+pub fn qualify(choice: ImportChoice, mut job: Job, mut state: State) {
+    let name = fact(job,"slicer").to_owned()
+    let id = family(name).to_owned()
+    let line = where_fact(job,"slicer")
+    if line > 0 && name.is_empty() {
+        invalid(mut job,line,"ambiguous-slicer")
+        return
+    }
+    if choice.slicer != "auto" && choice.slicer != id {
+        invalid(mut job,line,"slicer-conflict")
+        return
+    }
+    if name.starts_with("PrusaSlicer ") && id != "prusa" ||
+        name.starts_with("Cura_SteamEngine ") && id != "cura" ||
+        name.starts_with("ElegooSlicer ") && id != "elegoo" {
+        invalid(mut job,line,"unsupported-slicer-version")
+        return
+    }
+    let flavor = fact(job,"export_flavor").to_owned()
+    let config = fact(job,"gcode_flavor").to_owned()
+    let config_line = where_fact(job,"gcode_flavor")
+    if id == "elegoo" {
+        let model = bind_printer(choice, true, mut job)
+        if job.state != "invalid" && (model != "cc2" || where_fact(job,"export_flavor") > 0 ||
+            (config_line > 0 && config != "klipper")) {
+            invalid(mut job,line,"unsupported-profile")
+        }
+        return
+    }
+    // Headerless worked traces retain their unqualified rules. A named
+    // generator or orphaned foreign metadata is not a headerless trace.
+    if id.is_empty() {
+        if line > 0 { invalid(mut job,line,"unsupported-slicer"); return }
+        for f in job.facts {
+            let target = machine(f.value)
+            if f.key == "export_flavor" || f.key == "target_machine" || f.key == "printer_hint" ||
+                (f.key == "gcode_flavor" && config != "klipper") ||
+                ((f.key == "printer_model" || f.key == "printer_settings_id") &&
+                 ((!target.is_empty() && target != "cc2") || f.value == "ULTIMAKERSline")) {
+                let source = f.line
+                invalid(mut job,source,"missing-slicer")
+                return
+            }
+        }
+        if choice.printer != "auto" { invalid(mut job,line,"printer-conflict") }
+        return
+    }
+    record(mut job,line,"import_slicer",id.clone())
+    let model = bind_printer(choice,false,mut job)
+    if job.state == "invalid" { return }
+    let griffin = model == "s5" || model == "s7"
+    let single = model == "ender3" || model == "neptune3"
+    let tested = model == "ender3" || (id == "cura" && model == "s5") ||
+        (id == "prusa" && (model == "s7" || model == "neptune3"))
+    if !tested || (griffin && flavor != "Griffin") ||
+        (flavor.is_empty() && where_fact(job, "export_flavor") > 0) ||
+        (id == "cura" && config_line > 0 && (config != "marlin" || griffin)) ||
+        (single && id == "cura" && flavor != "Marlin") ||
+        (single && id == "prusa" && !flavor.is_empty() && flavor != "Marlin") ||
+        (id == "prusa" && config != "marlin") {
+        invalid(mut job,line,"unsupported-profile")
+        return
+    }
+    state.cura = id == "cura"
+    state.prusa = id == "prusa"
+    state.griffin = griffin
+    state.single = single
+    if state.cura { cura_time(mut job) }
+    else { job.explicit_layers = false }
+    if single {
+        // An implicit profile tool is not a source T command, change or load.
+        activate(0,mut state,mut job)
+        issue(mut job,line,"profile-default-tool","T0","single-extruder assumption; no physical identity")
+    }
+    if job.tower_basis != "explicit-include" && job.tower_basis != "explicit-skip" {
+        job.tower_basis = "not-cc2"
+        state.tower_action = .Unknown
+    }
+}
+
+pub fn accounting_model(job: Job) -> str {
+    if fact(job,"import_slicer").is_empty() { return "cc2/1 (independent E mode)" }
+    let id = fact(job,"import_printer")
+    if id == "s5" || id == "s7" { return "Griffin (explicit E only)" }
+    "Marlin single (G90/G91 set E mode)"
+}
+
+// A short allow-list of validated, non-motion rows in the supported dialects.
+// Never treat a whole prefix or an extra command as an inert configuration.
+pub fn auxiliary_export(code: str, args: str, s: State) -> bool {
+    if !s.cura && !s.prusa { return false }
+    if code == "M105" { return args.is_empty() }
+    if code == "M84" && args == "X Y E" { return true }
+    if code == "M413" || code == "M420" { return args == "S0" || args == "S1" }
+    let letters = match code {
+        "M201" | "M203" => "XYZE",
+        "M204" => "SPRT",
+        "M205" => "XYZESTBJ",
+        _ => "",
+    }
+    if letters.is_empty() || args.is_empty() { return false }
+    let at: u64 = 0
+    while at < args.len() {
+        let token = word(args,mut at)
+        if token.len() < 2 || token.byte(0) > 127 || !letters.contains(token[..1]) ||
+            decimal(token[1..]).is_none() { return false }
+    }
+    true
+}

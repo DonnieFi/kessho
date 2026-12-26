@@ -1,0 +1,184 @@
+namespace kessho
+
+// Signed fixed point: 1 mm = 1,000,000 nm. Lines are one-based; reference
+// zero means "outside any region", never a coordinate or a tool sentinel.
+@derive(std.Json, Copy, Eq)
+pub struct Point {
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
+}
+
+@derive(std.Json)
+pub struct Fact {
+    pub line: u64,
+    pub key: str,
+    pub value: str,
+}
+
+@derive(std.Json)
+pub struct Issue {
+    pub severity: str,
+    pub line: u64,
+    pub code: str,
+    pub command: str,
+    pub affects: str,
+}
+
+@derive(std.Json, Eq)
+pub struct Layer {
+    pub id: u64,
+    pub line: u64,
+    pub z_nm: Option<i64> = .None,
+    pub z_line: u64 = 0,
+    pub advance_nm: i64 = 0,
+    pub buckets: Vec<Bucket> = [],
+}
+
+@derive(std.Json)
+pub struct Branch {
+    pub line: u64,
+    pub end_line: u64 = 0,
+    pub parent: u64 = 0,
+    pub label: str,
+    pub outcome: str,
+}
+
+@derive(std.Json)
+pub struct SelectionEvent {
+    pub line: u64,
+    pub layer: u64,
+    pub branch: u64,
+    pub kind: str,
+    pub source: str,
+    pub previous: Option<u64>,
+    pub target: u64,
+    pub request_nm: Option<i64> = .None,
+    pub pair: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct Motion {
+    pub line: u64,
+    pub layer: u64,
+    pub branch: u64,
+    pub tool: Option<u64>,
+    pub feature: str,
+    pub feature_line: u64,
+    pub object_line: u64,
+    pub flush_line: u64,
+    pub from_nm: Option<Point>,
+    pub to_nm: Option<Point>,
+    pub feed_nm_min: Option<i64>,
+    pub xyz: bool,
+    pub e_nm: Option<i64>,
+    pub advance_nm: Option<i64> = .None,
+    pub recovered_nm: Option<i64> = .None,
+}
+
+@derive(std.Json, Eq)
+pub struct Bucket {
+    pub tool: u64,
+    pub feature: str,
+    pub group: str,
+    pub first: u64,
+    pub last: u64,
+    pub advance_nm: i64 = 0,
+}
+
+@derive(std.Json)
+pub struct Tool {
+    pub estimated_g: Option<f64> = .None,
+    pub priced: Option<f64> = .None,
+    pub currency: str = "",
+    pub price_per_kg: Option<f64> = .None,
+    pub diameter_mm: Option<f64> = .None,
+    pub density_g_cm3: Option<f64> = .None,
+    pub diameter_line: u64 = 0,
+    pub density_line: u64 = 0,
+    pub origin_nm: Option<i64> = .None,
+    pub debt_known: bool = true,
+    pub id: u64,
+    pub positive_nm: i64 = 0,
+    pub retracted_nm: i64 = 0,
+    pub recovered_nm: i64 = 0,
+    pub advance_nm: i64 = 0,
+    pub debt_nm: i64 = 0,
+    pub load_nm: i64 = 0,
+    pub change_nm: i64 = 0,
+    pub repeat_nm: i64 = 0,
+    pub unclassified_request_nm: i64 = 0,
+}
+
+@derive(std.Json)
+pub struct Target {
+    pub line: u64,
+    pub heater: str,
+    pub tool: Option<u64>,
+    pub micro_c: i64,
+    pub waits: bool,
+}
+
+@derive(std.Json)
+pub struct Job {
+    pub sha256: str,
+    pub byte_count: u64,
+    pub lines: u64 = 0,
+    pub state: str = "complete",
+    pub tower_basis: str = "unresolved",
+    pub motion_known: bool = true,
+    pub timing: Timing = Timing {},
+    pub waits: Vec<Wait> = [],
+    pub facts: Vec<Fact> = [],
+    pub declared_s: Option<u64> = .None,
+    pub declared_changes: Option<u64> = .None,
+    pub declared_layers: Option<u64> = .None,
+    pub declared_micro_g: Option<i64> = .None,
+    pub layers: Vec<Layer> = [],
+    pub unlayered_nm: i64 = 0,
+    pub explicit_layers: bool = false,
+    pub branches: Vec<Branch> = [],
+    pub selections: Vec<SelectionEvent> = [],
+    pub targets: Vec<Target> = [],
+    pub moves: Vec<Motion> = [],
+    pub tools: Vec<Tool> = [],
+    pub buckets: Vec<Bucket> = [],
+    pub issues: Vec<Issue> = [],
+    pub suppressed: u64 = 0,
+    pub changes: u64 = 0,
+    pub advance_nm: i64 = 0,
+    pub part_nm: i64 = 0,
+    pub support_nm: i64 = 0,
+    pub tower_nm: i64 = 0,
+    pub other_nm: i64 = 0,
+    pub unclassified_nm: i64 = 0,
+    pub load_nm: i64 = 0,
+    pub change_nm: i64 = 0,
+    pub repeat_nm: i64 = 0,
+    pub request_count: u64 = 0,
+    pub changes_known: bool = true,
+    pub requests_known: bool = true,
+    pub advances_known: bool = true,
+    pub estimated_g: Option<f64> = .None,
+    pub priced: Option<f64> = .None,
+    pub currency: str = "",
+    pub pricing: str = "none",
+    pub measured_g: Option<f64> = .None,
+    pub measured_s: Option<f64> = .None,
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub schema: str = "kessho/1",
+    pub analyzer: str = "Kessho 0.1.0",
+    pub scope: str = "written plan; no device, measured consumption, waste or observed duration",
+    pub assumptions: Vec<str> = [
+        "CC2 mm; per-tool E origins and outstanding recovery; no physical tray inferred",
+        "M6211 lengths are requests only; never added to explicit advances",
+        "Mass uses declared diameter and density; rates are explicit user currency/kg",
+        "Timing includes only resolved XYZ; rest model stops at each vertex; waits separate",
+    ],
+    pub rules: str = "cc2/1",
+    pub jobs: Vec<Job> = [],
+    pub comparison: Option<Comparison> = .None,
+}

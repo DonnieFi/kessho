@@ -1,0 +1,36 @@
+namespace kessho
+
+test "identical inputs, reversed sign and zero base have no percentage winner" {
+    let a = analyze("T0\nM83\n;TYPE:Inner wall\nG1 E0")
+    let b = analyze("T0\nT1\nM83\n;TYPE:Prime tower\nG1 E4\n; estimated printing time (normal mode) = 2m")
+    let same = compare(a, a)
+    assert same.same_bytes && same.changes == .Some(0) && same.advance_nm == .Some(0)
+    let d = compare(a, b)
+    assert d.changes == .Some(1) && d.advance_nm == .Some(4*MM)
+    assert d.profiles == "incomplete declarations" && d.tower_nm == .Some(4*MM)
+    assert d.priced.is_none() && d.declared_s.is_none() && d.change_nm.is_none()
+    let reverse = compare(b, a)
+    assert reverse.changes == .Some(-1) && reverse.advance_nm == .Some(-4*MM)
+    assert !std.json.encode(d).contains("%") && d.verdict.starts_with("No justified")
+}
+
+test "profile and currency mismatch retain evidence, not a cost delta" {
+    let a = analyze("; printer_model = CC1\nT0")
+    let b = analyze("; printer_model = CC2\nT0")
+    a.currency = "CAD"
+    b.currency = "USD"
+    a.priced = .Some(1.0)
+    b.priced = .Some(2.0)
+    let d = compare(a, b)
+    assert d.profiles == "different declarations" && d.different == ["printer_model"]
+    assert d.priced.is_none() && d.links.is_empty()
+}
+
+test "unknown conditions suppress affected deltas, not independent declarations" {
+    let a = analyze("T0\n; total filament used [g] = 1.2")
+    let b = analyze("T0\nSET_CONDITION A=UNKNOWN\nT1\nG1 E2\nSET_CONDITION_END A=UNKNOWN\n; total filament used [g] = 1.8")
+    let d = compare(a, b)
+    assert d.changes.is_none() && d.advance_nm.is_none()
+    assert d.declared_micro_g == .Some(600000)
+    assert compare(a, analyze("")).advance_nm.is_none()
+}

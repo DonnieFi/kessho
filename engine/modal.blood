@@ -1,0 +1,264 @@
+namespace kessho
+
+@derive(Copy)
+pub struct Axis {
+    pub pos: Option<i64> = .None,
+    pub offset: i64 = 0,
+}
+
+pub struct State {
+    pub cura: bool = false,
+    pub prusa: bool = false,
+    pub griffin: bool = false,
+    pub single: bool = false,
+    pub frames: Vec<Frame> = [],
+    pub action: Action = .Include,
+    pub tower_action: Action = .Unknown,
+    pub noted_tower: bool = false,
+    pub x: Axis = Axis {},
+    pub y: Axis = Axis {},
+    pub z: Axis = Axis {},
+    pub absolute: Option<bool> = .Some(true),
+    pub absolute_e: Option<bool> = .Some(true),
+    pub mm: bool = true,
+    pub feed: Option<i64> = .None,
+    pub slot: Option<u64> = .None,
+    pub pending: Option<u64> = .None,
+    pub tool_gap: bool = false,
+    pub unknown_debt: bool = false,
+    pub initial_e: Option<i64> = .None,
+    pub cursor: Cursor = Cursor {},
+    pub branch: u64 = 0,
+    pub tower: u64 = 0,
+}
+
+pub fn active(s: State, job: Job) -> Option<u64> {
+    if s.slot is .Some(i) { return .Some(job.tools[i].id) }
+    .None
+}
+
+pub fn activate(target: u64, mut s: State, mut job: Job) {
+    for i in 0..job.tools.len() {
+        if job.tools[i].id == target {
+            s.slot = .Some(i)
+            return
+        }
+    }
+    let index = job.tools.len()
+    let origin: Option<i64> = if index == 0 { s.initial_e } else { .None }
+    job.tools.push(Tool { id: target, origin_nm: origin, debt_known: !s.unknown_debt })
+    s.slot = .Some(index)
+}
+
+pub fn lose_position(mut s: State) {
+    s.x = Axis {}
+    s.y = Axis {}
+    s.z = Axis {}
+}
+
+pub fn lose_extrusion(mut s: State, mut job: Job) {
+    job.advances_known = false
+    s.initial_e = .None
+    if s.slot is .Some(i) {
+        job.tools[i].origin_nm = .None
+        job.tools[i].debt_known = false
+        return
+    }
+    s.unknown_debt = true
+    for tool in mut job.tools {
+        tool.origin_nm = .None
+        tool.debt_known = false
+    }
+}
+
+pub fn lose_modes(mut s: State, mut job: Job) {
+    job.motion_known = false
+    lose_position(mut s)
+    lose_extrusion(mut s, mut job)
+    s.feed = .None
+    s.absolute = .None
+    s.absolute_e = .None
+}
+
+priv fn position(s: State) -> Option<Point> {
+    let .Some(x) = s.x.pos else { return .None }
+    let .Some(y) = s.y.pos else { return .None }
+    let .Some(z) = s.z.pos else { return .None }
+    .Some(Point { x, y, z })
+}
+
+priv fn rebase(mut axis: Axis, value: Option<i64>) {
+    if value is .Some(n) {
+        if axis.pos is .Some(p) { axis.offset = p - n }
+        else {
+            axis.offset = 0
+            axis.pos = .Some(n)
+        }
+    }
+}
+
+priv fn reset(p: AxisWords, all: bool, mut s: State, mut job: Job) {
+    let zero: Option<i64> = .Some(0)
+    rebase(mut s.x, if all { zero } else { p.x })
+    rebase(mut s.y, if all { zero } else { p.y })
+    rebase(mut s.z, if all { zero } else { p.z })
+    let origin = if all { zero } else { p.e }
+    if origin.is_some() {
+        if s.slot is .Some(i) { job.tools[i].origin_nm = origin }
+        else { s.initial_e = origin }
+    }
+}
+
+priv fn coordinate(mut axis: Axis, value: Option<i64>, absolute: Option<bool>) {
+    let .Some(n) = value else { return }
+    if absolute == .Some(true) { axis.pos = .Some(axis.offset + n) }
+    else if absolute == .Some(false) {
+        if axis.pos is .Some(p) { axis.pos = .Some(p + n) }
+    } else { axis.pos = .None }
+    if axis.pos is .Some(x) {
+        if x < -1000000000000 || x > 1000000000000 { axis.pos = .None }
+    }
+}
+
+// CC2: G91 overrides M82 temporarily. M83 survives G90. E origin is
+// tool-local in this explicit-command model, never a physical sensor value.
+priv fn extrusion(n: i64, s: State, mut job: Job) -> Option<i64> {
+    let relative = (!s.single && s.absolute == .Some(false)) || s.absolute_e == .Some(false)
+    let .Some(i) = s.slot else { return .None }
+    let origin = job.tools[i].origin_nm
+    if relative {
+        if origin is .Some(e) { job.tools[i].origin_nm = .Some(e + n) }
+        return .Some(n)
+    }
+    if s.absolute.is_none() || s.absolute_e.is_none() {
+        job.tools[i].origin_nm = .None
+        return .None
+    }
+    job.tools[i].origin_nm = .Some(n)
+    if origin is .Some(e) { return .Some(n - e) }
+    .None
+}
+
+priv fn linear(p: AxisWords, line: u64, mut s: State, mut job: Job) {
+    if p.f.is_some() { s.feed = p.f }
+    let xyz = p.x.is_some() || p.y.is_some() || p.z.is_some()
+    if !xyz && p.e.is_none() { return }
+    if job.moves.len() >= MOVES_MAX {
+        invalid(mut job, line, "move-limit")
+        return
+    }
+    if s.cursor.pending > 0 && !job.explicit_layers {
+        let id = s.cursor.layer + 1
+        let mark = s.cursor.pending
+        layer_marker(mut s.cursor, mut job, id, mark)
+    }
+    let start = position(s)
+    coordinate(mut s.x, p.x, s.absolute)
+    coordinate(mut s.y, p.y, s.absolute)
+    coordinate(mut s.z, p.z, s.absolute)
+    let finish = position(s)
+    if xyz && (start.is_none() || finish.is_none()) {
+        job.motion_known = false
+        issue(mut job, line, "position-gap", "G0/G1", "geometry, time")
+    }
+    let delta: Option<i64> = .None
+    if p.e is .Some(v) {
+        delta = extrusion(v, s, mut job)
+        if delta.is_none() {
+            job.advances_known = false
+            if s.slot is .Some(i) { job.tools[i].debt_known = false }
+            else { lose_extrusion(mut s, mut job) }
+            issue(mut job, line, "unknown-extrusion", "E", "material")
+        } else if delta is .Some(d) {
+            if d < -10000000000 || d > 10000000000 {
+                invalid(mut job, line, "extrusion-limit")
+                return
+            }
+        }
+    }
+    // Numbered CC2 layers can have a pre-marker retract and wipe. Positive
+    // extrusion in this gap has no defensible numbered layer yet.
+    if s.cursor.pending > 0 && s.cursor.layer > 0 && (delta ?? 0) > 0 {
+        issue(mut job, line, "ambiguous-layer", "E", "layer attribution")
+        s.cursor.layer = 0
+    }
+    let feature = if s.tower != 0 { "Prime tower" } else { s.cursor.feature.clone() }
+    let tool = active(s, job)
+    let event = Motion {
+        line, tool, xyz, layer: s.cursor.layer, branch: s.branch, feature,
+        feature_line: if s.tower != 0 { s.tower } else { s.cursor.feature_line },
+        object_line: s.cursor.object_line, flush_line: s.cursor.flush_line,
+        from_nm: start, to_nm: finish, feed_nm_min: s.feed, e_nm: delta,
+    }
+    account(mut event, s.slot, mut job)
+    // Cura doesn't guarantee a Z comment. Cite the first depositing motion
+    // and its resolved endpoint, not a hop, purge or unrelated travel row.
+    if s.cura && event.layer > 0 && event.xyz && (event.advance_nm ?? 0) > 0 &&
+        !job.layers.is_empty() && event.to_nm.is_some() {
+        let n = job.layers.len() - 1
+        if job.layers[n].z_nm.is_none() {
+            job.layers[n].z_nm = s.z.pos
+            job.layers[n].z_line = event.line
+        }
+    }
+    job.moves.push(event)
+}
+
+priv fn motion(code: str, args: str, line: u64, mut s: State, mut job: Job) {
+    if !s.mm {
+        issue(mut job, line, "units-unknown", code, "geometry, material, time")
+        lose_modes(mut s, mut job)
+        return
+    }
+    if axes(args) is .Some(p) {
+        if code == "G92" && p.f.is_none() {
+            reset(p, args.is_empty(), mut s, mut job)
+            return
+        }
+        if code != "G92" && !args.is_empty() {
+            linear(p, line, mut s, mut job)
+            return
+        }
+    }
+    issue(mut job, line, "invalid-parameter", code, "geometry, material, time")
+    lose_modes(mut s, mut job)
+}
+
+pub fn lose_units(mut s: State, mut job: Job) {
+    job.motion_known = false
+    s.mm = false
+    lose_position(mut s)
+    s.feed = .None
+}
+
+pub fn arc(code: str, args: str, line: u64, mut s: State, mut job: Job) {
+    lose_position(mut s)
+    s.feed = .None
+    let e = args.contains("E") || args.contains("e")
+    if e { lose_extrusion(mut s, mut job) }
+    job.motion_known = false
+    issue(mut job, line, "unsupported-arc", code, if e { "geometry, material, time" } else { "geometry, time" })
+}
+
+pub fn modal(code: str, args: str, line: u64, mut s: State, mut job: Job) -> bool {
+    if code == "G0" || code == "G1" || code == "G92" {
+        motion(code, args, line, mut s, mut job)
+    } else if code == "G28" {
+        job.motion_known = false
+        lose_position(mut s)
+        issue(mut job, line, "homing", code, "geometry, time")
+    } else if code == "G2" || code == "G3" {
+        arc(code, args, line, mut s, mut job)
+    } else if !args.is_empty() { return false }
+    else if code == "G20" {
+        lose_units(mut s, mut job)
+        issue(mut job, line, "unsupported-inches", code, "geometry, material, time")
+    } else if code == "G21" { s.mm = true }
+    else if code == "G90" || code == "G91" {
+        s.absolute = .Some(code == "G90")
+        if s.single { s.absolute_e = s.absolute }
+    }
+    else if code == "M82" || code == "M83" { s.absolute_e = .Some(code == "M82") }
+    else { return false }
+    true
+}

@@ -1,0 +1,42 @@
+namespace kessho
+
+test "mixed materials price only explicit advance, not requested lengths" {
+    let rates: Vec<Rate> = []
+    assert add_rate("0:CAD:20.00", mut rates)
+    assert add_rate("1:CAD:15", mut rates)
+    let j = plan("; filament_diameter: 2,1\n; filament_density: 1,2\nM83\nM6211 A1 T0 L200\nT0\nG1 E1000\nM6211 T1 L30\nT1\nG1 E1000", .Profile, rates)
+    assert j.tools[0].density_line == 2 && j.tools[1].diameter_line == 1
+    let mass = j.estimated_g ?? -1.0
+    let value = j.priced ?? -1.0
+    assert mass > 4.71238 && mass < 4.71240
+    assert value > 0.086393 && value < 0.086395
+    assert j.currency == "CAD" && j.pricing == "explicit-advance-only"
+    assert j.measured_g.is_none() && j.change_nm == 30*MM
+}
+
+test "missing values, zero, inconsistent headers and prices do not collapse" {
+    let rates: Vec<Rate> = []
+    assert add_rate("0:CAD:0", mut rates)
+    assert !add_rate("0:CAD:19", mut rates)
+    assert !add_rate("1:usd:20", mut rates)
+    assert !add_rate("0:CAD:-1", mut rates)
+    let missing = plan("T0\nM83\nG1 E4", .Profile, rates)
+    assert missing.estimated_g.is_none() && missing.priced.is_none()
+    let zero = plan("T0\nM83\nG1 E0", .Profile, rates)
+    assert zero.estimated_g == .Some(0.0) && zero.priced == .Some(0.0)
+    let conflict = plan("; filament_density: 1\n; filament_density = 1.1\n; filament_diameter: 1\nT0\nM83\nG1 E1", .Profile, rates)
+    assert conflict.estimated_g.is_none() && conflict.tools[0].density_line == 0
+}
+
+test "no sum in mixed currencies or with an unpriced active tool" {
+    let rates: Vec<Rate> = []
+    let raw = "; filament_density: 1,1\n; filament_diameter: 2,2\nT0\nM83\nG1 E1\nT1\nG1 E1"
+    assert add_rate("0:CAD:20", mut rates)
+    let partial = plan(raw, .Profile, rates)
+    assert partial.priced.is_none() && partial.tools[0].priced.is_some()
+    assert partial.pricing == "incomplete"
+    assert add_rate("1:USD:19", mut rates)
+    let both = plan(raw, .Profile, rates)
+    assert both.priced.is_none() && both.pricing == "mixed-currency"
+    assert both.estimated_g.is_some() && both.tools[1].priced.is_some()
+}

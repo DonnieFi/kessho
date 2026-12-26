@@ -1,0 +1,87 @@
+namespace kessho
+
+@derive(std.Json, Copy)
+pub struct Wait {
+    pub line: u64,
+    pub seconds: f64,
+}
+
+@derive(std.Json)
+pub struct Timing {
+    pub distance_mm: f64 = 0.0,
+    pub feed_s: f64 = 0.0,
+    pub rest_s: f64 = 0.0,
+    pub accel_mm_s2: f64 = 1000.0,
+    pub segments: u64 = 0,
+    pub unresolved: u64 = 0,
+    pub e_only: u64 = 0,
+    pub requested_dwell_s: f64 = 0.0,
+    pub heater_waits: u64 = 0,
+    pub scope: str = "resolved XYZ only; no whole-job ETA",
+}
+
+pub fn dwell(args: str, line: u64, mut job: Job) {
+    if job.waits.len() >= EVENT_MAX {
+        invalid(mut job, line, "wait-limit")
+        return
+    }
+    if args.starts_with("P") || args.starts_with("S") {
+        if decimal(args[1..]) is .Some(v) {
+            if v >= 0 {
+                let scale: f64 = if args.starts_with("S") { 1000000.0 } else { 1000000000.0 }
+                job.waits.push(Wait { line, seconds: v.to_f64() / scale })
+                return
+            }
+        }
+    }
+    issue(mut job, line, "unknown-dwell", "G4", "time")
+}
+
+priv fn distance(a: Point, b: Point) -> f64 {
+    let dx = (a.x - b.x).to_f64() / 1000000.0
+    let dy = (a.y - b.y).to_f64() / 1000000.0
+    let dz = (a.z - b.z).to_f64() / 1000000.0
+    std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+}
+
+// Deliberately stop at *every* vertex. This is a sensitivity estimate,
+// not a bound on the firmware, blended junctions, or actual job time.
+priv fn segment(m: Motion, mut t: Timing) -> bool {
+    if !m.xyz {
+        t.e_only += 1
+        return true
+    }
+    let .Some(a) = m.from_nm else { return false }
+    let .Some(b) = m.to_nm else { return false }
+    let d = distance(a, b)
+    if d == 0.0 { return true }
+    let .Some(f) = m.feed_nm_min else { return false }
+    let v = f.to_f64() / 60000000.0
+    let accel = t.accel_mm_s2
+    t.distance_mm += d
+    t.feed_s += d / v
+    t.rest_s += if d <= v*v/accel { 2.0 * std.f64.sqrt(d / accel) }
+        else { d / v + v / accel }
+    t.segments += 1
+    true
+}
+
+pub fn timing(mut job: Job) {
+    let t = Timing {}
+    let first: u64 = 0
+    for m in job.moves {
+        if !segment(m, mut t) {
+            if first == 0 { first = m.line }
+            t.unresolved += 1
+        }
+    }
+    for w in job.waits { t.requested_dwell_s += w.seconds }
+    for target in job.targets {
+        if target.waits { t.heater_waits += 1 }
+    }
+    if first > 0 {
+        job.motion_known = false
+        issue(mut job, first, "time-gap", "G0/G1", "motion estimate")
+    }
+    job.timing = t
+}

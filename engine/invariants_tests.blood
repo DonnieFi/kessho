@@ -1,0 +1,65 @@
+namespace kessho
+
+// Generate *two encodings* of the same intended displacements, not a second
+// model of extraction. Toggling channels and resetting an origin do not also
+// reset the debt in either encoding.
+test "generated tool changes, rebases and signed E conserve material" (seed: u64, mut t: std.Tape) {
+    let absolute = "G90\nM82\nT1\nG92 E0\nT0\nG92 E0\n;TYPE:Inner wall\n"
+    let relative = "G90\nM83\nT1\nG92 E0\nT0\nG92 E0\n;TYPE:Inner wall\n"
+    let origins: [i64; 2] = [0, 0]
+    let channel: u64 = 0
+    for _ in 0..24 {
+        let choice = t.pick(10)
+        if choice < 2 {
+            channel = choice
+            absolute.push("T$channel\n")
+            relative.push("T$channel\n")
+        } else if choice == 2 {
+            origins[channel] = 0
+            absolute.push("G92 E0\n")
+            relative.push("G92 E0\n")
+        } else {
+            let d = t.pick(11).to_i64() - 5
+            origins[channel] += d
+            let end = origins[channel]
+            absolute.push("G1 E$end F1800\n")
+            relative.push("G1 E$d F1800\n")
+        }
+    }
+    let a = analyze(absolute)
+    let b = analyze(relative)
+    assert a.advances_known && b.advances_known && a.changes == b.changes
+    assert a.advance_nm == b.advance_nm && a.moves.len() == b.moves.len()
+    for i in 0..a.moves.len() {
+        assert a.moves[i].advance_nm == b.moves[i].advance_nm
+        assert a.moves[i].recovered_nm == b.moves[i].recovered_nm
+    }
+    let sum: i64 = 0
+    for tool in a.tools {
+        assert tool.advance_nm >= 0 && tool.recovered_nm >= 0 && tool.debt_nm >= 0
+        assert tool.positive_nm == tool.recovered_nm + tool.advance_nm
+        assert tool.retracted_nm == tool.recovered_nm + tool.debt_nm
+        sum += tool.advance_nm
+    }
+    assert a.advance_nm == sum && sum == a.part_nm
+}
+
+test "generated unknown joins and malformed ends retain warnings" (seed: u64, mut t: std.Tape) {
+    let target = t.pick(4)
+    let amount = t.pick(80) + 1
+    let prefix = "T0\nM83\nSET_CONDITION A=UNSEEN B=$target\nG1 E$amount\nT$target\n"
+    let j = analyze(prefix)
+    assert j.issues.any { e => e.code == "unclosed-condition" }
+    let bad = analyze("${prefix}SET_CONDITION_END A=UNRELATED\n")
+    assert bad.state == "invalid"
+    let joined = analyze("${prefix}SET_CONDITION_END A=UNSEEN\nT1\nG92 E0\nG1 E.2")
+    assert !joined.changes_known && !joined.advances_known
+    assert joined.issues.any { e => e.code == "conditional-extrusion" }
+    assert joined.advance_nm < MM
+}
+
+test "a previously unseen channel after an unresolved retract has no known debt" {
+    let j = analyze("M83\nG1 E-1\nT1\nG1 E.5")
+    assert !j.tools[0].debt_known && j.moves[1].advance_nm.is_none()
+    assert j.advance_nm == 0 && !j.advances_known
+}

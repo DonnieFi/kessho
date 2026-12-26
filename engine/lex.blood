@@ -1,0 +1,98 @@
+namespace kessho
+
+// Decimal words only. Up to six places, no exponent, NaN, infinity, locale
+// separators or partially accepted suffixes. A magnitude cap precedes scaling.
+pub fn decimal(word: str) -> Option<i64> {
+    if word.is_empty() || word.len() > 24 { return .None }
+    let neg = word.byte(0) == '-'
+    let at: u64 = if neg || word.byte(0) == '+' { 1 } else { 0 }
+    let dot = false
+    let any = false
+    let n: i64 = 0
+    let scale = MM
+    while at < word.len() {
+        let c = word.byte(at)
+        if c == '.' && !dot {
+            dot = true
+        } else if c >= '0' && c <= '9' {
+            if dot {
+                if scale == 1 { return .None }
+                scale /= 10
+            }
+            n = n * 10 + (c - '0').to_i64()
+            if n > 1000000000000 { return .None }
+            any = true
+        } else { return .None }
+        at += 1
+    }
+    if !any || n * scale > 1000000000000 { return .None }
+    .Some(if neg { -n * scale } else { n * scale })
+}
+
+pub fn index_value(s: str, maximum: u64) -> Option<u64> {
+    if s.is_empty() || s.len() > 9 { return .None }
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    if n > maximum { .None } else { .Some(n) }
+}
+
+pub fn command_part(raw: str) -> view str {
+    let end = raw.find(";") ?? raw.len()
+    std.text.trim_view(raw[..end])
+}
+
+pub fn word(s: str, mut at: u64) -> view str {
+    while at < s.len() && (s.byte(at) == ' ' || s.byte(at) == '\t') { at += 1 }
+    let start = at
+    while at < s.len() && s.byte(at) != ' ' && s.byte(at) != '\t' { at += 1 }
+    s[start..at]
+}
+
+pub fn tool_word(code: str) -> bool {
+    if !code.starts_with("T") { return false }
+    if code.len() == 1 { return true }
+    for i in 1..code.len() {
+        let c = code.byte(i)
+        if i == 1 && (c == '+' || c == '-') { continue }
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+pub fn ambiguous(code: str, body: str) -> bool {
+    body.contains("*") || body.contains("(") || body.contains(")") ||
+        (code.len() > 1 && code.byte(0) == 'N' && code.byte(1) >= '0' && code.byte(1) <= '9')
+}
+
+// Small positional alphabet for simple moves. Vendor key=value macros use
+// separate, explicit recognizers; they are not expressions.
+pub struct AxisWords {
+    pub x: Option<i64> = .None,
+    pub y: Option<i64> = .None,
+    pub z: Option<i64> = .None,
+    pub e: Option<i64> = .None,
+    pub f: Option<i64> = .None,
+}
+
+pub fn axes(args: str) -> Option<AxisWords> {
+    let p = AxisWords {}
+    let at: u64 = 0
+    while at < args.len() {
+        let token = word(args, mut at)
+        if token.len() < 2 { return .None }
+        let key = token.byte(0)
+        if key > 127 { return .None }
+        let .Some(v) = decimal(token[1..]) else { return .None }
+        if key == 'X' && p.x.is_none() { p.x = .Some(v) }
+        else if key == 'Y' && p.y.is_none() { p.y = .Some(v) }
+        else if key == 'Z' && p.z.is_none() { p.z = .Some(v) }
+        else if key == 'E' && p.e.is_none() { p.e = .Some(v) }
+        else if key == 'F' && p.f.is_none() && v > 0 { p.f = .Some(v) }
+        else { return .None }
+    }
+    .Some(p)
+}

@@ -1,0 +1,10 @@
+namespace kessho
+
+test "absent evidence is not a measured zero; digest covers original bytes" {
+    let record = Job { sha256: std.enc.hex_32(std.crypto.sha256("abc")), byte_count: 3 }
+    assert record.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let json = std.json.encode(Report { jobs: [record] })
+    assert json.contains("\"measured_g\":null")
+    assert json.contains("\"changes\":0")
+    assert json.contains("\"schema\":\"kessho/1\"")
+}

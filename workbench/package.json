@@ -1,0 +1,14 @@
+{
+  "name": "kessho-viewer",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.4.0" },
+  "scripts": {
+    "start": "node host.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.64.1",
+    "three": "0.188.0"
+  }
+}

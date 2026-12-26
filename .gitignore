@@ -1,0 +1,64 @@
+# Local project state, never part of the distribution
+.beads/
+.dolt/
+.openclaw/
+.codex/
+.claude/
+*.db
+.beads-credential-key
+.venv/
+__pycache__/
+*.pyc
+*.ini
+*.log
+*.pem
+*.key
+*.mp4
+*.wav
+*.stp
+*.obj
+*.amf
+*.g
+*.gc
+*.gcode.gz
+*.factory
+*.transfer.json
+/receipts/
+/exports/
+
+# Local toolchains, builds, measurements and unreviewed inputs
+.blood/
+target/
+build/
+dist/
+.env
+.env.*
+!.env.example
+.local/
+private/
+captures/
+*.gcode
+*.gcode.3mf
+*.3mf
+*.stl
+*.step
+# Reviewed fixtures are intentionally added by explicit path after rights review
+.DS_Store
+
+# Property test replay cache
+.tear-failures/
+node_modules/
+
+# Unreviewed jobs, local evidence and generated art
+*.gco
+*.bgcode
+*.blend
+*.blend1
+*.AppImage
+*.woff2
+*.zip
+/fixtures/
+/evidence/
+/baselines/
+/annotations/
+/preview/

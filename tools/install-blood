@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Manual archive layout: keep blood, blood-dev and the prebuilt std-store together.
+set -euo pipefail
+version=0.0.23
+archive="blood-$version-linux-x86_64.tar.gz"
+url="https://github.com/anomalyco/blood/releases/download/v$version"
+dest=${1:-"$PWD/.local/blood-$version"}
+[[ $(uname -sm) == "Linux x86_64" ]] || { echo 'Expected Linux x86-64' >&2; exit 1; }
+[[ ! -e "$dest" && ! -L "$dest" ]] || { echo "Already exists: $dest" >&2; exit 1; }
+mkdir -p "$(dirname "$dest")"
+stage=$(mktemp -d "$dest.stage.XXXXXXXX")
+(
+  cd "$stage"
+  for asset in SHA256SUMS.txt "$archive"; do
+    curl --proto '=https' --proto-redir '=https' --retry 3 -fsSL "$url/$asset" -o "$asset"
+  done
+  echo '94ebc7de3960f5c4b0279d58216e9520788a4a682a566a12838d08e8ea55ffbb  SHA256SUMS.txt' | sha256sum -c -
+  awk -v name="$archive" '$2 == name {print}' SHA256SUMS.txt | sha256sum -c -
+  tar -xzf "$archive"
+  test -s std-store/sysroot.k2
+  BLOOD_OFFLINE=1 ./blood version | grep -F 'blood 0.0.23 ('
+)
+mv -T "$stage" "$dest"
+echo "Add $dest to PATH."

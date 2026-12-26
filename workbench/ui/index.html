@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Kessho 結晶 · Offline toolpath inspection</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/ui.css">
+  <script type="module" src="/main.js"></script>
+</head>
+<body>
+  <header>
+    <div class="identity">
+      <svg viewBox="0 0 36 40" width="36" height="40" aria-hidden="true" fill="currentColor">
+        <path d="M1 10 18 1 26 5 13 18 13 8 7 10 7 30 13 33 13 22 26 35 18 39 1 30Z M18 20 30 7 35 10 35 30 30 33Z"/>
+      </svg>
+      <b>Kessho</b><span lang="ja">結晶</span>
+    </div>
+    <button id="project" title="Import one or two plain G-code exports"></button>
+    <nav aria-label="Workspace"></nav>
+    <div class="actions">
+      <button id="examples" hidden>Examples</button>
+      <span class="local">Local only</span>
+      <button id="save" class="primary" disabled>Export report</button>
+    </div>
+  </header>
+  <main>
+    <aside id="rail" aria-label="Scenarios and setup"></aside>
+    <section id="stage" aria-label="Geometry"></section>
+    <section id="transport" aria-label="Layer timeline"></section>
+    <aside id="inspector" aria-label="Evidence inspector"></aside>
+  </main>
+  <footer></footer>
+  <input type="file" id="import" accept=".gcode,.gco,.txt" multiple hidden>
+  <dialog aria-labelledby="dialog-title"></dialog>
+  <div id="notice" role="status" aria-live="polite"></div>
+</body>
+</html>

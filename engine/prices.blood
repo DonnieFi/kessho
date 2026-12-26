@@ -1,0 +1,107 @@
+namespace kessho
+
+pub struct Rate {
+    pub tool: u64,
+    pub currency: str,
+    pub per_kg: f64,
+}
+
+pub fn add_rate(arg: str, mut rates: Vec<Rate>) -> bool {
+    if arg.len() > 32 || rates.len() >= 32 { return false }
+    let fields = arg.split(":")
+    if fields.len() != 3 || fields[1].len() != 3 { return false }
+    for i in 0..3 {
+        let c = fields[1].byte(i)
+        if c < 'A' || c > 'Z' { return false }
+    }
+    let .Some(tool) = index_value(fields[0], 31) else { return false }
+    for rate in rates { if rate.tool == tool { return false } }
+    let .Some(v) = decimal(fields[2]) else { return false }
+    if v < 0 { return false }
+    rates.push(Rate { tool, currency: fields[1].clone(), per_kg: v.to_f64() / 1000000.0 })
+    true
+}
+
+@derive(Copy)
+priv struct Basis {
+    value: Option<f64> = .None,
+    line: u64 = 0,
+}
+
+// Header and configuration can repeat the same vector. Require agreement;
+// never broadcast an unlabeled single value to another material.
+priv fn basis(job: Job, id: u64, header: str, setting: str) -> Basis {
+    let n: Option<i64> = .None
+    let line: u64 = 0
+    let seen_header = false
+    let seen_setting = false
+    for item in job.facts {
+        if item.key == header {
+            if seen_header { return Basis {} }
+            seen_header = true
+        } else if item.key == setting {
+            if seen_setting { return Basis {} }
+            seen_setting = true
+        } else { continue }
+        let values = item.value.split(",")
+        if id >= values.len() { return Basis {} }
+        let .Some(v) = decimal(std.text.trim_view(values[id])) else { return Basis {} }
+        if v <= 0 || v > 30*MM || (n.is_some() && n != .Some(v)) { return Basis {} }
+        n = .Some(v)
+        if line == 0 { line = item.line }
+    }
+    if n is .Some(v) {
+        return Basis { value: .Some(v.to_f64() / 1000000.0), line }
+    }
+    Basis {}
+}
+
+priv fn grams(nm: i64, diameter: Basis, density: Basis) -> Option<f64> {
+    if nm == 0 { return .Some(0.0) }
+    let .Some(d) = diameter.value else { return .None }
+    let .Some(rho) = density.value else { return .None }
+    .Some(nm.to_f64() / 1000000.0 * 0.25 * 3.141592653589793 * d * d * rho / 1000.0)
+}
+
+pub fn price(mut job: Job, rates: Vec<Rate>) {
+    let mass: f64 = 0.0
+    let amount: f64 = 0.0
+    let known = job.advances_known && !job.tools.is_empty()
+    let covered = true
+    let mixed = false
+    let currency = ""
+    for i in 0..job.tools.len() {
+        let id = job.tools[i].id
+        let diameter = basis(job, id, "diameter", "filament_diameter")
+        let density = basis(job, id, "density", "filament_density")
+        job.tools[i].diameter_mm = diameter.value
+        job.tools[i].diameter_line = diameter.line
+        job.tools[i].density_g_cm3 = density.value
+        job.tools[i].density_line = density.line
+        let delta = job.tools[i].advance_nm
+        let g: Option<f64> = if job.tools[i].debt_known { grams(delta, diameter, density) } else { .None }
+        job.tools[i].estimated_g = g
+        if g is .Some(v) { mass += v } else { known = false }
+        for rate in rates {
+            if rate.tool != id { continue }
+            job.tools[i].price_per_kg = .Some(rate.per_kg)
+            job.tools[i].currency = rate.currency.clone()
+            if currency.is_empty() { currency = rate.currency.clone() }
+            else if currency != rate.currency { mixed = true }
+            if g is .Some(m) {
+                let term = m * rate.per_kg / 1000.0
+                job.tools[i].priced = .Some(term)
+                if !mixed { amount += term }
+            }
+            break
+        }
+        if delta > 0 && job.tools[i].price_per_kg.is_none() { covered = false }
+    }
+    if known { job.estimated_g = .Some(mass) }
+    if mixed { job.pricing = "mixed-currency" }
+    else if !currency.is_empty() && covered && known {
+        job.priced = .Some(amount)
+        job.currency = currency
+        job.pricing = "explicit-advance-only"
+    } else if !rates.is_empty() { job.pricing = "incomplete" }
+}

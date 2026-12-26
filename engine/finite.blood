@@ -1,0 +1,69 @@
+namespace kessho.finite
+
+// Independent bounded specification. Each digit is a complete observable
+// action, so the expectation need not implement request/confirmation pairing.
+priv fn agrees(digits: u64, size: u64, mut trace: str) -> bool {
+    let n = digits
+    let previous: Option<u64> = .None
+    let changes: u64 = 0
+    let certain = true
+    let confirmations: u64 = 0
+    let expected_loads: u64 = 0
+    for _ in 0..size {
+        let action = n % 10
+        n /= 10
+        if action == 6 {
+            trace.push("SET_CONDITION A=MACHINE_MODEL B=X\nT2\nSET_CONDITION_END A=MACHINE_MODEL\n")
+            continue
+        }
+        if action == 7 {
+            trace.push("SET_CONDITION A=PRINT_TOOL B=1\nT1\nSET_CONDITION_END A=PRINT_TOOL\n")
+            certain = false
+            previous = .None
+            continue
+        }
+        let channel = action % 2
+        if action < 2 { trace.push("T$channel\n") }
+        else if action < 6 {
+            confirmations += 1
+            if action < 4 {
+                if previous.is_none() && certain { expected_loads += 1 }
+                trace.push("M6211 A1 L200 T$channel\n")
+            } else { trace.push("M6211 T$channel L23\n") }
+            trace.push("T$channel\n")
+        } else if action == 8 {
+            trace.push("SET_CONDITION A=MACHINE_MODEL B=C\nT0\nSET_CONDITION_END A=MACHINE_MODEL\n")
+        } else { trace.push("T1\nT1\n") }
+        if previous.is_some() && previous != .Some(channel) { changes += 1 }
+        previous = .Some(channel)
+    }
+    let job = kessho.analyze(trace)
+    if job.state == "invalid" || job.changes_known != certain || job.changes != changes {
+        return false
+    }
+    let observed: u64 = 0
+    let loads: u64 = 0
+    for event in job.selections {
+        if event.kind == "confirm" { observed += 1 }
+        if event.kind == "load" { loads += 1 }
+    }
+    observed == confirmations && loads == expected_loads
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let count: u64 = 0
+    let bound: u64 = 1
+    for size in 1..=4 {
+        bound *= 10
+        for digits in 0..bound {
+            let trace = ""
+            if !agrees(digits, size, mut trace) {
+                std.sys.Stdio.eprintln("counterexample size=$size digits=$digits\n$trace")
+                return 1
+            }
+            count += 1
+        }
+    }
+    std.sys.Stdio.eprintln("verified $count selection/condition traces")
+    0
+}

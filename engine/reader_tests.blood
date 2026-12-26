@@ -1,0 +1,41 @@
+namespace kessho
+
+test "decimal limits are exact, including leading dot and negative recovery" {
+    assert decimal("-.000001") == .Some(-1)
+    assert decimal("+214.944") == .Some(214944000)
+    assert decimal("-1000000") == .Some(-1000000000000)
+    for bad in ["", ".", "+.", "1e6", "NaN", "inf", "1.2.3", ".0000001", "1000000.1", "12345678901234567890"] {
+        assert decimal(bad).is_none()
+    }
+    assert index_value("32", 31).is_none()
+    assert index_value("3.0", 31).is_none()
+    assert ambiguous("N9", "N9 G1 E5*32")
+    assert ambiguous("G1", "G1 E5*9")
+    assert !ambiguous("G1", command_part("G1 X3 ; * ignored"))
+}
+
+test "LF CRLF split tokens, blanks and final unterminated record" {
+    let text = "G1 X3\r\n\r\n ; 黒\nT0"
+    let job = identity(text)
+    assert validate(text, mut job) == text
+    assert job.lines == 4
+    let at: u64 = 0
+    assert word(text[..5], mut at) == "G1"
+    assert word(text[..5], mut at) == "X3"
+    assert word(text[..5], mut at).is_empty()
+}
+
+test "oversize and invalid bytes produce bounded diagnostics" {
+    let bytes: [u8; 2] = [255, 252]
+    let job = identity(bytes)
+    assert validate(bytes, mut job) == ""
+    assert job.state == "invalid"
+    let long = "T0\n"
+    for _ in 0..4097 { long.push("x") }
+    let other = identity(long)
+    assert validate(long, mut other) == ""
+    assert other.issues[0].line == 2
+    for _ in 0..200 { issue(mut other, 2, "bad", "bad", "input") }
+    assert other.issues.len() == ISSUES_MAX
+    assert other.suppressed == 73
+}

@@ -1,0 +1,57 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { openWindow } from '../host.mjs'
+
+test('native event replay · exact reverse seek, unknown stop, explicit dwell and restoration', async t => {
+  const {page,browser,denied} = await openWindow({headless:true})
+  t.after(() => browser.close())
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  page.setDefaultTimeout(6000)
+  const lines = ['; synthetic only','T0','G21','M83','G92 X0 Y0 Z0 E0',';Z:0.2',';LAYER:1',
+    ';TYPE:Outer wall','G1 X5 Z0.2 F600 E1','M109 S200','G1 Y3 E1','G4 P250','T1',
+    ';Z:0.4',';LAYER:2',';TYPE:Support','G1 X0 Z0.4 F300 E1','G1 Y1']
+  const button = name => page.getByRole('button',{ name, exact:true })
+  const selected = () => page.locator('.codebox .chosen code:last-child').textContent()
+  await page.locator('#import').setInputFiles({
+    name:'Synthetic.txt', mimeType:'text/plain', buffer:Buffer.from(lines.join('\n'))
+  })
+  await page.locator('canvas[data-ready=true]').waitFor()
+  const initial = await selected()
+  await button('Replay native events').click()
+  const slider = page.getByLabel('Event scrubber')
+  await slider.press('Home')
+  assert.equal(await selected(), 'T0')
+  await page.getByLabel('Replay speed').selectOption('240')
+  await button('Play events').click()
+  await page.getByText('Paused · wait duration unknown',{exact:true}).waitFor()
+  assert.equal(await selected(), 'M109 S200')
+  assert.match(await page.locator('#inspector').innerText(), /Wait duration\nUnknown/)
+  await button('Previous event').click()
+  assert.equal(await selected(),lines[8])
+  assert.match(await page.locator('.event-description').innerText(), /600 mm\/min/)
+  await button('Next event').click()
+  assert.equal(await selected(),lines[9])
+  await page.getByLabel('Event track').selectOption('time')
+  await button('Next event').click()
+  assert.match(await page.locator('.event-description').innerText(), /Requested 0.25 s/)
+  await button('Motion estimates').click()
+  assert.match(await page.locator('dialog').innerText(), /no whole-job ETA/)
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Event track').selectOption('path')
+  await slider.press('End')
+  assert.equal(await selected(),lines.at(-1))
+  await slider.press('Home')
+  await page.getByLabel('Replay speed').selectOption('1')
+  await button('Play events').click()
+  await button('Pause events').click()
+  assert.equal(await selected(),lines[8])
+  await button('Current event source').click()
+  assert.equal(await page.locator('dialog .chosen code:last-child').textContent(),lines[8])
+  await page.keyboard.press('Escape')
+  await button('Exit replay').click()
+  assert.equal(await selected(),initial)
+  assert.equal(await page.locator('.tape').count(),0)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(denied,[])
+})

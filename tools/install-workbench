@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Setup only. No network is needed at application runtime.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+node -e 'const [major,minor] = process.versions.node.split(".").map(Number)
+if (major < 24 || (major === 24 && minor < 4)) {
+  console.error("Kessho requires Node 24.4 or newer")
+  process.exit(1)
+}'
+google-chrome --version
+npm ci --prefix workbench --ignore-scripts --no-audit --no-fund
+mkdir -p .local/render
+cd .local/render
+digest=7607354f1c7c3affaa83d5efbc70b35528d5f4a9d2976f5537c21a5ffc9caa90
+if ! test -e inter.woff2; then
+  file=$(mktemp inter-XXXXXXXX)
+  curl -fLsS --retry 2 --proto '=https' --proto-redir '=https' \
+    'https://fonts.gstatic.com/s/inter/v21/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7.woff2' -o "$file"
+  echo "$digest  $file" | sha256sum -c -
+  mv -n "$file" inter.woff2
+fi
+echo "$digest  inter.woff2" | sha256sum -c -

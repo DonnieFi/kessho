@@ -1,0 +1,49 @@
+namespace kessho
+
+test "layer conflict stays unknown without masking invalid mass" {
+    let j = analyze("T0\n; total layer number: 2\n;LAYER_COUNT:4\n; total filament used [g] = -12.4\n; total layers count = 2\n")
+    assert j.declared_layers.is_none() && j.declared_micro_g.is_none()
+    assert j.issues.any { i => i.line == 3 && i.code == "contradictory-layers" }
+    assert j.issues.any { i => i.line == 4 && i.code == "invalid-declaration" }
+}
+
+test "nested inactive tower does not clear the outer feature" {
+    let j = analyze("T0\nM83\n;TYPE:Prime tower\nG1 E1\nSET_CONDITION A=MACHINE_MODEL B=Z\nSET_CONDITION A=WIPE_TOWER\nSET_CONDITION_END A=WIPE_TOWER\nSET_CONDITION_END A=MACHINE_MODEL\nG1 E1")
+    assert j.tower_nm == 2*MM && j.moves[1].feature_line == 3
+}
+
+test "T-prefixed macro cannot confirm a selection or preserve material certainty" {
+    let j = analyze("M83\nM6211 T0 A1 L200\nTRICK_MACRO DO_EXIT\nT0\nG1 E2")
+    assert j.issues.any { i => i.line == 2 && i.code == "unconfirmed-target" }
+    assert j.issues.any { i => i.line == 3 && i.code == "unknown-command" }
+    assert !j.advances_known && !j.changes_known && !j.motion_known
+}
+
+test "mixed auxiliary records cannot silently yield an exact comparison" {
+    let a = analyze("T0\nM83\n;TYPE:Outer wall\nG1 E1")
+    for row in ["M400 G1 E3", "G28 X0 E2", "G180 S7 G1", "M73 P4 T1",
+        "M106 S50 G91", "SET_PRINT_STATS_INFO CURRENT_LAYER=1 M82", "M84 結晶"] {
+        let b = analyze("T0\nM83\n;TYPE:Outer wall\nG1 E1\n$row\nG1 E1")
+        assert b.issues.any { i => i.line == 5 && i.code == "ambiguous-record" }
+        assert b.state == "partial" && !b.motion_known && !b.advances_known
+        let d = compare(a, b)
+        assert d.changes.is_none() && d.advance_nm.is_none()
+    }
+}
+
+test "homing and unsupported inch mode are geometry boundaries without following moves" {
+    assert !analyze("T0\nG28 X Y0").motion_known
+    assert !analyze("T0\nG20").motion_known
+}
+
+test "supported CC2 auxiliary words do not shadow a selection" {
+    let j = analyze("M6211 A1 T0 L200\nT0\nM6211 T1 L214.944 M523 N523 Q210 R240 S210\nT1\nM83\nM73 P4 R12\nM73 L1\nM204 P5 T10\nM106 P2 S100\nM107 P2\nM104 T1 S190\nM190 S35 A\nSET_PRINT_STATS_INFO TOTAL_LAYER=9 CURRENT_LAYER=2\nSET_PRESSURE_ADVANCE ADVANCE=.04\nSET_VELOCITY_LIMIT ACCEL=400\nM400\nM84")
+    // Valid logical requests still cannot reveal physical CANVAS effects.
+    assert j.state == "partial" && j.issues.len() == 1
+    assert j.issues[0].code == "hidden-channel-effects" && j.issues[0].line == 1
+    assert j.changes_known && j.requests_known && j.advances_known
+    assert j.changes == 1 && j.targets.len() == 2 && j.change_nm == 214944000
+    assert analyze("T0\nM73 P4 R12\nM106 S50\nM204 T10\nM400\nM84").state == "complete"
+    assert !tool_word("T0_MACRO") && !tool_word("TURN") && tool_word("T31")
+    assert !mixed_record("G28", "X Y0 Z")
+}

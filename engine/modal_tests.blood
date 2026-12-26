@@ -1,0 +1,48 @@
+namespace kessho
+
+test "G91 overrides absolute E; M83 persists through G90 and modal feed" {
+    let j = analyze("T0\nG90\nM82\nG92 X0 Y0 Z0 E10\nG1 E11 F1200\nG91\nG1 X2 E2\nG90\nG1 X6 E14\nM83\nG90\nG1 E-.25")
+    assert j.moves.len() == 4
+    assert j.moves[0].e_nm == .Some(MM)
+    assert j.moves[1].e_nm == .Some(2*MM)
+    assert j.moves[2].e_nm == .Some(MM)
+    assert j.moves[3].e_nm == .Some(-250000)
+    assert j.moves[1].feed_nm_min == .Some(1200*MM)
+    assert j.moves[2].to_nm == .Some(Point { x: 6*MM, y: 0, z: 0 })
+}
+
+test "G92 and per-tool absolute origins do not share offsets" {
+    let j = analyze("T0\nG92 X10 Y20 Z3 E1\nG92 X0\nG1 X1 E3\nT1\nG92 E4\nG1 E5\nT0\nG1 E3.5")
+    assert j.moves[0].to_nm == .Some(Point { x: 11*MM, y: 20*MM, z: 3*MM })
+    assert j.moves[0].e_nm == .Some(2*MM)
+    assert j.moves[1].e_nm == .Some(MM)
+    assert j.moves[2].e_nm == .Some(500000)
+    assert j.moves[2].tool == .Some(0)
+}
+
+test "targets are commands; an unsupported arc makes a geometric gap" {
+    let j = analyze("T0\nM109 S220\nM190 S55 A\nM104 T1 S180\nG92\nG2 X1 I1\nG1 X5\nG1 X1 Y2 Z.2\nG1 X6")
+    assert j.targets.len() == 3 && j.targets[0].micro_c == 220*MM
+    assert j.targets[0].waits && j.targets[1].tool.is_none()
+    assert j.targets[2].tool == .Some(1) && !j.targets[2].waits
+    assert j.moves[0].from_nm.is_none() && j.moves[0].to_nm.is_none()
+    assert j.moves[1].from_nm.is_none()
+    assert j.moves[2].from_nm.is_some()
+    assert j.issues[0].line == 6 && j.issues[0].code == "unsupported-arc"
+}
+
+test "unsupported inches never become millimetres after an unsafe move" {
+    let j = analyze("T0\nG20\nG1 X1 E1\nG21\nG90\nM83\nG1 X2 Y4 Z0 E1")
+    assert j.moves.len() == 1
+    assert j.moves[0].to_nm == .Some(Point { x: 2*MM, y: 4*MM, z: 0 })
+    assert !j.advances_known && !j.tools[0].debt_known
+    assert j.issues[0].code == "unsupported-inches"
+}
+
+test "unsupported arc invalidates E only if it bears E" {
+    let j = analyze("T0\nG92 E5\nG2 I1 J0\nG1 E8\nG3 X9 E.3\nG1 E12\nG1 E13")
+    assert j.moves[0].e_nm == .Some(3*MM)
+    assert j.moves[1].e_nm.is_none()
+    assert j.moves[2].e_nm == .Some(MM)
+    assert !j.tools[0].debt_known
+}

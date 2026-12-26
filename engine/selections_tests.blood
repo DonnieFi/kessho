@@ -1,0 +1,42 @@
+namespace kessho
+
+test "initial load, repeated selection and confirmations cannot invent a change" {
+    let j = analyze("M6211 A1 L200 T0\nT0\nM6211 T0 L0\nT0\nM6211 T1 L214.944\nT1\nT1")
+    assert j.changes == 1 && j.changes_known && j.requests_known
+    assert j.selections.len() == 7
+    assert j.selections[0].kind == "load" && j.selections[0].pair == 2
+    assert j.selections[1].kind == "confirm" && j.selections[1].pair == 1
+    assert j.selections[2].kind == "repeat" && j.selections[2].request_nm == .Some(0)
+    assert j.selections[3].request_nm.is_none()
+    assert j.selections[4].kind == "change" && j.selections[6].kind == "repeat"
+    assert j.tools[0].load_nm == 200*MM && j.tools[0].change_nm == 0
+    assert j.tools[1].change_nm == 214944000
+}
+
+test "colour is not a tool and A1 alone cannot erase a real change" {
+    let j = analyze("; filament_colour = #000000;#000000\nT0\nM6211 A1 T1 L23\nT1\nT1\nT0")
+    assert j.changes == 2 && j.selections[1].kind == "change"
+    assert j.tools[1].change_nm == 23*MM
+    assert j.selections[4].source == "T"
+}
+
+test "conflicts, missing lengths and unknown initial targets retain evidence" {
+    let j = analyze("M6211 A1 L200 T0\nT1\nT0")
+    assert !j.changes_known && j.selections[1].kind == "conflict"
+    assert j.selections[2].kind == "resume"
+    let k = analyze("M6211 T0\nT0\nM6211 T1 L80")
+    assert !k.requests_known && k.selections[0].request_nm.is_none()
+    assert k.selections[0].kind == "select"
+    assert k.issues.any { i => i.code == "unconfirmed-target" }
+    assert k.issues.any { i => i.code == "unknown-prior" }
+}
+
+test "bad and conditional selections never manufacture definite state" {
+    for bad in ["M6211 T1 T2", "M6211 T32", "M6211 T-1", "M6211 A1 L20", "T-1", "T3 extra", "M6211 T0 L1 L1", "M6211 T1 L-1"] {
+        let j = analyze(bad)
+        assert !j.changes_known && j.selections.is_empty()
+    }
+    let j = analyze("T0\nSET_CONDITION A=PRINT_TOOL B=0\nM6211 T1 L50\nT1\nSET_CONDITION_END A=PRINT_TOOL\nT2")
+    assert !j.changes_known && !j.requests_known && j.changes == 0
+    assert j.selections[1].kind == "resume"
+}

@@ -1,0 +1,28 @@
+{
+  "schema": "kessho/1", "rules": "cc2/1", "analyzer": "Kessho 0.1.0",
+  "firmware": "unknown", "slicer": "synthetic",
+  "jobs": [
+    {
+      "sha256": "2b127398188eda849e5b64ad7f35ddcfb4d6311e79c156295808bb4800c9b6cc",
+      "state": "partial", "tower_basis": "unresolved",
+      "advances_known": true, "changes_known": true, "requests_known": true,
+      "changes": 1, "load_nm": 200000000, "change_nm": 0, "advance_nm": 3250000,
+      "part_nm": 1250000, "tower_nm": 2000000, "declared_s": null,
+      "declared_micro_g": null, "estimate_available": false,
+      "anchors": [[6, "load", 0, 7], [19, "change", 1, 20]]
+    },
+    {
+      "sha256": "2b127398188eda849e5b64ad7f35ddcfb4d6311e79c156295808bb4800c9b6cc",
+      "state": "partial", "tower_basis": "unresolved",
+      "advances_known": true, "changes_known": true, "requests_known": true,
+      "changes": 1, "load_nm": 200000000, "change_nm": 0, "advance_nm": 3250000,
+      "part_nm": 1250000, "tower_nm": 2000000, "declared_s": null,
+      "declared_micro_g": null, "estimate_available": false,
+      "anchors": [[6, "load", 0, 7], [19, "change", 1, 20]]
+    }
+  ],
+  "comparison": {
+    "changes": 0, "change_nm": 0, "advance_nm": 0, "declared_s": null,
+    "declared_micro_g": null, "links": [{"a": 6, "b": 6}, {"a": 19, "b": 19}]
+  }
+}

@@ -1,0 +1,67 @@
+namespace kessho
+
+pub fn passive(code: str) -> bool {
+    code == "M73" || code == "M106" || code == "M107" || code == "M84" ||
+        code == "SET_PRINT_STATS_INFO" || code == "SET_PRESSURE_ADVANCE" ||
+        code == "SET_VELOCITY_LIMIT" || code == "M204" || code == "M400"
+}
+
+// Rows whose effects are not simulated still have a grammar. In particular,
+// "M400 G1 E3" must never be silently counted as an inert wait.
+priv fn macro_arg(code: str, arg: str) -> bool {
+    let at = arg.find("=") ?? arg.len()
+    if at == arg.len() { return false }
+    let key = arg[..at]
+    let value = arg[at + 1..]
+    if code == "BED_MESH_CALIBRATE" {
+        if key == "ALGORITHM" { return value == "bicubic" || value == "lagrange" }
+        if key == "mesh_min" || key == "mesh_max" || key == "PROBE_COUNT" {
+            let i = value.find(",") ?? value.len()
+            if i == value.len() { return false }
+            return decimal(value[..i]).is_some() && decimal(value[i + 1..]).is_some()
+        }
+        if key != "ADAPTIVE" && key != "ADAPTIVE_MARGIN" && key != "FROM_SLICER" { return false }
+    } else if code == "SET_PRINT_STATS_INFO" {
+        if key != "TOTAL_LAYER" && key != "CURRENT_LAYER" { return false }
+    } else if code == "SET_VELOCITY_LIMIT" {
+        if key != "ACCEL" && key != "VELOCITY" && key != "SQUARE_CORNER_VELOCITY" { return false }
+    } else if code != "SET_PRESSURE_ADVANCE" || key != "ADVANCE" { return false }
+    decimal(value).is_some()
+}
+
+pub fn mixed_record(code: str, args: str) -> bool {
+    if args.is_empty() { return false }
+    let letters = match code {
+        "M73" => "PRL", "M106" => "PS", "M107" => "P", "M204" => "SPT",
+        "G28" => "XYZ", "G180" => "S", "M84" | "M400" => "",
+        "G2" | "G3" => "XYZEFIJKRP",
+        "BED_MESH_CALIBRATE" | "SET_PRINT_STATS_INFO" |
+        "SET_VELOCITY_LIMIT" | "SET_PRESSURE_ADVANCE" => "=",
+        _ => "?",
+    }
+    if letters == "?" {
+        // E is a motion word; M and N are valid CANVAS parameters, T can
+        // select a heater. Their dedicated parsers handle malformed numbers.
+        if code == "G0" || code == "G1" || code == "G92" {
+            return args.contains("G") || args.contains("M") || args.contains("T")
+        }
+        if code == "M6211" { return args.contains("G") || args.contains("E") }
+        if code == "G4" || heater(code) {
+            return args.contains("G") || args.contains("M") || args.contains("E") ||
+                (code != "M104" && code != "M109" && args.contains("T"))
+        }
+        return tool_word(code)
+    }
+    let at: u64 = 0
+    while at < args.len() {
+        let arg = word(args, mut at)
+        if letters == "=" {
+            if !macro_arg(code, arg) { return true }
+        } else {
+            if arg.is_empty() || arg.byte(0) > 127 || !letters.contains(arg[..1]) { return true }
+            if code == "G28" && arg.len() == 1 { continue }
+            if decimal(arg[1..]).is_none() { return true }
+        }
+    }
+    false
+}

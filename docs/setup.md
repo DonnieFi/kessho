@@ -1,0 +1,71 @@
+# Set up Kessho
+
+Run commands from the repository root as a **regular user**. Use a fresh checkout. Installation downloads tools and dependencies. The native reader and workbench then run locally. No printer setup, cloud account or GPU compute service is required.
+
+## Linux prerequisites
+
+- Linux x86-64-v3, glibc 2.27+, Git, Bash, curl, tar, GNU coreutils, a C toolchain, Clang 16+, Python 3.11+, Node.js 24.4+ and npm. Tested with Debian 13, Clang 19 and Node.js 26.
+- For the viewer: Google Chrome stable, a working browser sandbox, a graphical session and preferably WebGL 2. DejaVu Sans Mono and Noto Sans CJK JP are recommended. A keyboard-accessible path list is available if WebGL is unavailable.
+- For slicing only: the tested **Debian 13** build of PrusaSlicer 2.9.2, Bubblewrap, util-linux and permission to create an unprivileged user namespace.
+- A Debian example for the system prerequisites, after reviewing the packages: `sudo apt install git build-essential clang curl ca-certificates python3 python3-venv fonts-dejavu-core fonts-noto-cjk`. Install a sufficiently new [Node.js](https://nodejs.org/) and [Chrome](https://www.google.com/chrome/) separately.
+
+## Build and verify
+
+```sh
+tools/install-blood
+export PATH="$PWD/.local/blood-0.0.23:$PATH"
+blood version
+npm install --ignore-scripts --no-save --no-audit --no-fund @anomaly/tear@0.4.0
+tools/check
+build/kessho --help
+```
+
+The installer checks the pinned Blood 0.0.23 release manifest and archive before extraction. It will not replace an existing installation. For later shells repeat just the PATH export. If your compiler is versioned, set `BLOOD_CC` to its absolute path, for example `export BLOOD_CC=/usr/bin/clang-19`. The [compiler notes](preflight.md) describe the Linux target.
+
+`tools/check` runs the native build, seeded properties, finite-state checks, hostile-input checks and the two [Tear](https://www.npmjs.com/package/@anomaly/tear) property tests. A viewer is not needed. For one synthetic example run `build/kessho --text engine/testdata/worked.txt`. It intentionally returns exit code **1** (partial evidence), not 0. See [CLI exit semantics](../engine/README.md).
+
+## Open the workbench
+
+```sh
+tools/install-workbench
+tools/check-workbench
+node workbench/host.mjs --studio
+```
+
+Close the window to quit. Open a single STL or import plain G-code. For inspection without preparation, omit `--studio`. The viewer uses a local Chrome window, not a web server. Use `--output /absolute/path/to/a/private/directory` to change the default export folder from `~/Downloads/Kessho`.
+
+## Reproduce the Vortex demo
+
+This is an optional reference exercise, not a printer-ready job. On Debian 13 the tested package was `prusa-slicer 2.9.2+dfsg-1`. Check availability with `apt-cache policy prusa-slicer`. The adapter expects `/usr/bin/prusa-slicer`, `/usr/bin/bwrap` and `/usr/bin/prlimit`.
+
+```sh
+sudo apt install prusa-slicer bubblewrap util-linux python3-venv
+tools/ender3-preset
+python3 -m venv .venv
+.venv/bin/python -m pip install numpy==2.2.4 manifold3d==3.5.4
+.venv/bin/python examples/vortex42.py
+node workbench/host.mjs --studio --vortex --preset .local/ender3.ini
+```
+
+- [The preset helper](../tools/ender3-preset) resolves the three inherited sections from the locally installed `/usr/share/PrusaSlicer/profiles/Creality.ini`. It verifies both the source and resolved SHA-256 before writing the local preset. No profile is downloaded or supplied here.
+- [The generator](../examples/vortex42.py) creates flat and standing meshes in `build/vortex42/`, and refuses to overwrite the directory. The standalone example contains 6,010 triangles. The launcher reserves **Try Vortex 42** for the matching side-standing file. For an edited or differently tessellated model, omit `--vortex` and choose **Open STL** instead.
+- Follow the [walkthrough](../README.md#try-vortex-42) with **Offline tools**. The end-to-end example does not require an LLM. The slicer profile starts from a nominal 0.20 mm preset; the UI passes the actual layer height, infill and support choices separately.
+
+| Optional local input | Required SHA-256 for the reference |
+| --- | --- |
+| Creality.ini | `0c9f3810d8853fdbad11045512f76660810ea2984ec63a826311be9d0bc6bc56` |
+| .local/ender3.ini | `36b36d217d83f32de1fdf038b209138ba0a0edfc271a181b8b05941c64f83a9f` |
+| Vortex-42-side.stl | `5824ad3ff8addfb329e4056888832a74ba557e6b93316856f9a75e9d5d8b34c9` |
+
+To include the three integration tests that actually invoke the slicer:
+
+```sh
+KESSHO_SLICER_PRESET="$PWD/.local/ender3.ini" node --test --test-concurrency=3 workbench/test/*.test.mjs
+```
+
+## Troubleshooting
+
+- **Profile differs or the sandbox fails:** keep the guards intact. Use `--studio` without `--preset`, slice externally and import the result. Do not disable Chrome or Bubblewrap isolation.
+- **No model response:** offline commands work without Ollama. With `--local-ai`, the optional advisor expects an already-running local instance with `qwen3.5:9b`. It does not fetch model weights. See [agent setup](../workbench/README.md#ask-kessho-and-external-agents).
+- **Partial or unsupported:** inspect Issues before drawing conclusions. Plain text only, 8 MiB per input, 100,000 linear moves and 250,000 lines per job. Some small files still exceed the move budget. Keep original exports unchanged.
+- **Tests time out under load:** close other browser work and rerun the same suite with `node --test --test-concurrency=3 workbench/test/*.test.mjs`. Use the preset environment variable above if testing the slicer.

@@ -1,0 +1,21 @@
+namespace kessho.preflight
+
+// This proof is for small fixtures only. Read at most one byte past the cap.
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() != 1 {
+        std.sys.Stdio.eprintln("usage: probe FILE")
+        return 2
+    }
+    let fd = std.sys.Fs.open(args[0], .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let data = std.bytes.Bytes.new()
+    if std.sys.Fs.read_at(fd, 0, 65537, mut data)? > 65536 {
+        std.sys.Stdio.eprintln("probe: input exceeds 64 KiB")
+        return 2
+    }
+    let json = std.json.encode(kessho.probe(data.to_str()?))
+    std.sys.Stdio.write_out("$json\n")?
+    0
+}

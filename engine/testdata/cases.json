@@ -1,0 +1,200 @@
+[
+  {
+    "case": "Separate recovery after reset",
+    "lines": [
+      "M83",
+      "T0",
+      "G1 E-2",
+      "G92 E0",
+      "T1",
+      "G1 E3",
+      "T0",
+      "G1 E2.5"
+    ],
+    "changes": 2,
+    "advances_mm": [
+      0.5,
+      3
+    ],
+    "because": "L3 debt belongs to T0 even after L4. L6 on T1 cannot restore it. L8 repays 2 before 0.5 fresh."
+  },
+  {
+    "case": "Initial, same target, one swap",
+    "lines": [
+      "M6211 A1 L200 T0",
+      "T0",
+      "M6211 T0 L0",
+      "T0",
+      "M6211 T1 L15",
+      "T1",
+      "T1"
+    ],
+    "changes": 1,
+    "events": [
+      "load",
+      "confirm",
+      "repeat",
+      "confirm",
+      "change",
+      "confirm",
+      "repeat"
+    ],
+    "because": "Pairs 1/2, 3/4 and 5/6. L7 idempotent. L200 initial, L0 literal repeat, L15 change. No physical inference."
+  },
+  {
+    "case": "Conflicting confirmation",
+    "lines": [
+      "M6211 T0 L20",
+      "T1",
+      "M83",
+      "G1 E1"
+    ],
+    "changes": null,
+    "issue": [
+      2,
+      "selection-conflict"
+    ],
+    "because": "L2 differs from L1, not a clean swap. Prior transition count unknown even after a later explicit selection."
+  },
+  {
+    "case": "False inner",
+    "lines": [
+      "T0",
+      "SET_CONDITION A=MACHINE_MODEL B=C",
+      "SET_CONDITION A=MACHINE_MODEL B=X",
+      "T2",
+      "SET_CONDITION_END A=MACHINE_MODEL",
+      "T1",
+      "SET_CONDITION_END A=MACHINE_MODEL"
+    ],
+    "changes": 1,
+    "because": "L2 true, L3 false in pinned C model. L4 skipped; L6 is 0→1 under the structural interpretation."
+  },
+  {
+    "case": "Unresolved predicate",
+    "lines": [
+      "T0",
+      "SET_CONDITION A=PRINT_TOOL B=1",
+      "T1",
+      "SET_CONDITION_END A=PRINT_TOOL",
+      "T2"
+    ],
+    "changes": null,
+    "issue": [
+      2,
+      "unknown-condition"
+    ],
+    "because": "At L5, prior channel could be T0 or T1. No invented known transition total."
+  },
+  {
+    "case": "Unclosed wipe",
+    "lines": [
+      "M83",
+      "T0",
+      "SET_CONDITION A=WIPE_TOWER",
+      "G1 E5"
+    ],
+    "changes": 0,
+    "issue": [
+      3,
+      "unclosed-condition"
+    ],
+    "because": "L3 no matching end or verified CANVAS plan; never total L4 as unconditional."
+  },
+  {
+    "case": "Mixed positioning",
+    "lines": [
+      "T0",
+      "G90",
+      "M82",
+      "G92 E10",
+      "G1 E11",
+      "G91",
+      "G1 E2",
+      "G90",
+      "G1 E14"
+    ],
+    "changes": 0,
+    "advances_mm": [
+      4
+    ],
+    "because": "Absolute 11−10, relative +2 under G91, absolute 14−13. Same tool, no warnings about debt."
+  },
+  {
+    "case": "Bad number",
+    "lines": [
+      "T0",
+      "M83",
+      "G1 XNaN E1",
+      "G1 E2"
+    ],
+    "issue": [
+      3,
+      "invalid-parameter"
+    ],
+    "because": "L3 invalidates state. No silent acceptance, NaN, or assumption that L4 is reliable."
+  },
+  {
+    "case": "Unsupported arc",
+    "lines": [
+      "G21",
+      "T0",
+      "M83",
+      "G2 I1 E2",
+      "G1 E1"
+    ],
+    "issue": [
+      4,
+      "unsupported-arc"
+    ],
+    "because": "An E-bearing arc makes further material uncertain. Do not approximate geometry silently."
+  },
+  {
+    "case": "Opaque command",
+    "lines": [
+      "T0",
+      "RUN_MACRO X=1",
+      "T1"
+    ],
+    "changes": null,
+    "issue": [
+      2,
+      "unknown-command"
+    ],
+    "because": "No macro expansion; effects after L2 not known."
+  },
+  {
+    "case": "Duplicate estimates",
+    "lines": [
+      "; total filament change = 1",
+      "; total filament change = 2",
+      "T0"
+    ],
+    "changes": 0,
+    "issue": [
+      2,
+      "duplicate-fact"
+    ],
+    "because": "Retain both statements. Neither is the derived transition count or a reliable single declaration."
+  },
+  {
+    "case": "Independent support and flushing",
+    "lines": [
+      "M83",
+      "T0",
+      ";TYPE:Support",
+      "G1 E1",
+      ";TYPE:Sparse infill",
+      "; FLUSH_START",
+      "G1 E2",
+      "; FLUSH_END",
+      ";TYPE:Prime tower",
+      "G1 E3"
+    ],
+    "changes": 0,
+    "advances_mm": [
+      6
+    ],
+    "because": "L4 support 1, L7 infill 2 inside optional flush, L10 tower 3. No additive second pass."
+  }
+]

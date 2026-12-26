@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Deliberately break a copy of the implementation, never the oracle or checkout.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export BLOOD_OFFLINE=1 BLOOD_TOOLCHAIN_AUTO=0
+export BLOOD_CC=${BLOOD_CC:-clang}
+mkdir -p build
+out=$(mktemp -d "$PWD/build/negative-XXXXXXXX")
+cp engine/*.blood "$out/"
+sed -i '/let same = target == id/a\    if same { job.changes += 1 }' "$out/selections.blood"
+cmp engine/finite.blood "$out/finite.blood"
+(cd "$out" && blood build kessho.finite.main -o mutant)
+status=0
+"$out/mutant" 2>"$out/counterexample.txt" || status=$?
+cat "$out/counterexample.txt"
+test "$status" -eq 1
+grep -Fxq 'counterexample size=1 digits=2' "$out/counterexample.txt"
+echo 'Mutation rejected: a confirmation is not a second change.'

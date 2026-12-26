@@ -1,0 +1,27 @@
+{
+  "schema": "kessho/1",
+  "rules": "cc2/1",
+  "jobs": [{
+    "sha256": "2b127398188eda849e5b64ad7f35ddcfb4d6311e79c156295808bb4800c9b6cc",
+    "byte_count": 304, "lines": 22, "changes": 1,
+    "measured_g": null, "measured_s": null,
+    "branches": [{"line": 16, "end_line": 18, "label": "MACHINE_MODEL", "outcome": "skip"}],
+    "layers": [{"line": 10, "id": 1, "z_line": 9, "z_nm": 200000}],
+    "selections": [
+      {"line": 6, "kind": "load", "target": 0, "previous": null, "request_nm": 200000000},
+      {"line": 7, "kind": "confirm", "target": 0, "pair": 6, "request_nm": null},
+      {"line": 19, "kind": "change", "previous": 0, "target": 1, "request_nm": 0},
+      {"line": 20, "kind": "confirm", "target": 1, "pair": 19, "request_nm": null}
+    ],
+    "moves": [
+      {"line": 12, "tool": 0, "advance_nm": 1000000, "feature": "Outer wall"},
+      {"line": 13, "tool": 0, "advance_nm": 0, "e_nm": -500000},
+      {"line": 15, "tool": 0, "advance_nm": 250000, "recovered_nm": 500000},
+      {"line": 22, "tool": 1, "advance_nm": 2000000, "feature": "Prime tower"}
+    ],
+    "tools": [
+      {"id": 0, "advance_nm": 1250000, "debt_nm": 0},
+      {"id": 1, "advance_nm": 2000000, "debt_nm": 0}
+    ]
+  }]
+}

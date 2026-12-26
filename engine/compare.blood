@@ -1,0 +1,128 @@
+namespace kessho
+
+@derive(std.Json, Copy)
+pub struct Link {
+    pub a: u64,
+    pub b: u64,
+}
+
+@derive(std.Json)
+pub struct Comparison {
+    pub direction: str = "B - A",
+    pub same_bytes: bool = false,
+    pub profiles: str = "unavailable",
+    pub different: Vec<str> = [],
+    pub missing: Vec<str> = [],
+    pub links: Vec<Link> = [],
+    pub link_rule: str = "same logical ordinal and direction only; no layer or part alignment",
+    pub changes: Option<i64> = .None,
+    pub load_nm: Option<i64> = .None,
+    pub change_nm: Option<i64> = .None,
+    pub advance_nm: Option<i64> = .None,
+    pub part_nm: Option<i64> = .None,
+    pub tower_nm: Option<i64> = .None,
+    pub support_nm: Option<i64> = .None,
+    pub declared_s: Option<i64> = .None,
+    pub declared_micro_g: Option<i64> = .None,
+    pub estimated_g: Option<f64> = .None,
+    pub priced: Option<f64> = .None,
+    pub currency: str = "",
+    pub verdict: str = "No justified winner. Model identity, quality and physical outcomes not established.",
+}
+
+priv fn profile_value(j: Job, key: str) -> view str {
+    let v = fact(j, key)
+    if key == "slicer" {
+        let at = v.find(" on ") ?? v.len()
+        return v[..at]
+    }
+    v
+}
+
+priv fn profiles(a: Job, b: Job, mut out: Comparison) {
+    for key in ["slicer", "printer_model", "printer_settings_id", "print_settings_id",
+        "nozzle_diameter", "filament_settings_id", "filament_type", "filament_colour",
+        "filament_diameter", "filament_density", "layer_height", "enable_support",
+        "enable_prime_tower", "flush_volumes_matrix", "flush_multiplier", "curr_bed_type"] {
+        let x = profile_value(a, key)
+        let y = profile_value(b, key)
+        if x.is_empty() || y.is_empty() { out.missing.push(key.clone()) }
+        else if x != y { out.different.push(key.clone()) }
+    }
+    if !fact(a, "import_slicer").is_empty() || !fact(b, "import_slicer").is_empty() {
+        for key in ["import_printer", "export_flavor", "gcode_flavor"] {
+            let x = fact(a, key)
+            let y = fact(b, key)
+            if x.is_empty() || y.is_empty() { out.missing.push(key.clone()) }
+            else if x != y { out.different.push(key.clone()) }
+        }
+    }
+    if a.tower_basis != b.tower_basis { out.different.push("tower_basis") }
+    out.profiles = if !out.different.is_empty() { "different declarations" }
+        else if !out.missing.is_empty() { "incomplete declarations" }
+        else { "matching declarations" }
+}
+
+priv fn comparable(e: SelectionEvent) -> bool {
+    e.kind == "load" || e.kind == "select" || e.kind == "change"
+}
+
+priv fn link(a: Job, b: Job, mut out: Comparison) {
+    let at: u64 = 0
+    for x in a.selections {
+        if !comparable(x) { continue }
+        while at < b.selections.len() && !comparable(b.selections[at]) { at += 1 }
+        if at == b.selections.len() { break }
+        let y = b.selections[at]
+        at += 1
+        if x.kind == y.kind && x.previous == y.previous && x.target == y.target {
+            out.links.push(Link { a: x.line, b: y.line })
+        }
+    }
+}
+
+pub fn compare(a: Job, b: Job) -> Comparison {
+    let out = Comparison { same_bytes: !a.sha256.is_empty() && a.sha256 == b.sha256 }
+    if a.state == "invalid" || b.state == "invalid" { return out }
+    profiles(a, b, mut out)
+    if a.declared_s is .Some(x) {
+        if b.declared_s is .Some(y) { out.declared_s = .Some(y.to_i64() - x.to_i64()) }
+    }
+    if a.declared_micro_g is .Some(x) {
+        if b.declared_micro_g is .Some(y) { out.declared_micro_g = .Some(y - x) }
+    }
+    if accounting_model(a) != accounting_model(b) {
+        out.profiles = "different accounting rules"
+        out.link_rule = "incompatible accounting rules; no event or layer alignment"
+        out.verdict = "No justified winner. Only comparable slicer declarations are subtracted. Material, tool and price deltas withheld."
+        return out
+    }
+    if a.changes_known && b.changes_known {
+        out.changes = .Some(b.changes.to_i64() - a.changes.to_i64())
+        if out.same_bytes || out.profiles == "matching declarations" { link(a, b, mut out) }
+    }
+    if a.requests_known && b.requests_known && a.request_count > 0 && b.request_count > 0 {
+        out.load_nm = .Some(b.load_nm - a.load_nm)
+        out.change_nm = .Some(b.change_nm - a.change_nm)
+    }
+    if a.advances_known && b.advances_known {
+        out.advance_nm = .Some(b.advance_nm - a.advance_nm)
+        if a.unclassified_nm == 0 && b.unclassified_nm == 0 {
+            out.part_nm = .Some(b.part_nm - a.part_nm)
+            out.tower_nm = .Some(b.tower_nm - a.tower_nm)
+            out.support_nm = .Some(b.support_nm - a.support_nm)
+        }
+    }
+    if a.estimated_g is .Some(x) {
+        if b.estimated_g is .Some(y) { out.estimated_g = .Some(y - x) }
+    }
+    if a.priced is .Some(x) {
+        if b.priced is .Some(y) {
+            if a.currency == b.currency {
+                out.priced = .Some(y - x)
+                out.currency = a.currency.clone()
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,6 @@
+; synthetic parser fragment, never print
+T0
+G1 X10 Y4 E0.25
+T1 ; confirmation, not measured consumption
+G1 X11 Y4 E0.10
+M9999

@@ -1,0 +1,270 @@
+# Verification boundary
+
+## Studio source preview
+
+From a [clean setup](setup.md), run `tools/check` and `tools/check-workbench`.
+The Linux reference run passed 89 native tests, 11,110 selection/condition
+traces, and both Tear properties. With the [local preset](setup.md#reproduce-the-vortex-demo)
+all 56 workbench tests ran; three slicer tests skip when it is absent.
+The [hosted CI example](ci/blood.yml) is inactive. These are checks of plans, not physical prints.
+
+The two reference exports from ElegooSlicer and five Cura / PrusaSlicer
+controls all produced **partial** receipts. The independent comparison
+checked the original file identities, layer and feature attribution,
+declared versus derived quantities, and unknowns. The S7 input has an
+unresolved tool origin, so the UI cannot present a complete total.
+The reference jobs are not part of the distribution.
+
+The sections below retain the development experiments and their original
+scope, not a claim that every checkout will reproduce the timings.
+
+## Selection model
+
+`tools/check` builds and runs a [separate Blood entry](../engine/finite.blood).
+Enumerate **all 11,110 nonempty words** of length 1–4 over an alphabet of
+ten actions, shortest first. Low decimal digit first, left pad the printed
+number with zeroes to the given size. 0/1: direct T0/T1; 2/3: A1 request with
+a matching selection; 4/5: ordinary request with a matching selection; 6:
+a false model branch containing T2; 7: an unknown PRINT_TOOL condition
+containing T1; 8: T0 under a true model predicate; 9: two T1 selections.
+
+The independent model observes only the previous known channel, counts of
+changes, initial loads and confirmations and a monotone certainty flag. It
+does not parse commands. Compare that result with the production interpreter,
+including every prefix in the bound. This checks initial loading cannot add a
+swap, repeated selections and confirmations are idempotent, and unknown
+conditions never restore false certainty. A checked logical ID refinement
+restricts the wire decoder to 0–31. Larger schedules, malformed inputs, E
+accounting, nested scopes and physical devices are **not** proved by this
+enumeration.
+
+Run `tools/check-mutation` after the normal check. It copies only Blood source
+to a new ignored build directory, deliberately increments changes for a matching
+confirmation and keeps the specification byte-identical. A failing build alone
+does not count: the executable must return 1 and produce the one-action
+counterexample **size=1 digits=2**: startup T0 with L200 followed by its
+confirmation. The unmodified checker must pass. This negative control is not
+linked into the product.
+
+## Generated invariants
+
+`blood test --seeds 0:128` exercises two equivalent absolute/relative
+encodings of a sequence of 24 actions, unknown branch joins, malformed
+endings and the preflight comment property. Compare exact integers, not
+rounded display values. Separately Tear seed 630 generates signed traces
+of up to 48 actions, rebases and duplicate selections. The independent
+expectation is the maximum cumulative displacement per tool. A minimized
+regression for unidentified retraction is M83 → G1 E−1 → T1 → G1 E.5:
+no prior channel is known, so the new channel cannot safely assert clean
+recovery. See `engine/invariants_tests.blood`.
+
+## Optional external reference
+
+Obtain [the unmodified interpreter](https://github.com/OctoPrint/OctoPrint/blob/7bcf9431e3d9fa06484fcebc24dda7fb41ac2c5e/src/octoprint/util/gcodeInterpreter.py)
+separately. Do not redistribute it in this project. `tools/differential "$REF"`
+checks SHA-256 and uses a disposable Bubblewrap namespace, Python 3.13 in
+isolated mode and a separate native executable. Only the seven original,
+short planar test fragments in `tests/differential.py` are used. No vendor job
+is sent to the reference.
+
+Observed all seven match per-tool explicit advance and six travel bounds:
+3–4–5, absolute and equivalent relative motion, negative coordinates,
+retraction/recovery, E reset and two logical tools. For example the first
+case travels 15 mm at F600 (1.5 s) and advances 3 mm. The two encodings
+both reach X18 Y8 with 2.1 mm. Feed-only duration also matches on the four
+single-channel continuous extrusion cases. Absolute tolerance one millionth
+of a mm (one ledger unit), or one microsecond for these short idealized
+moves. No disagreements on this restricted corpus. OctoPrint includes
+separate E-only time and has independent modal options. No comparison of
+vendor macros, tower predicates, machine dynamics, firmware, startup, blob
+extraction or physical totals. There is no OctoPrint dependency at runtime.
+
+## Native end-to-end baseline
+
+Run `python3 -B tests/benchmark.py` after a normal native build. Synthetic
+repeated 1 mm segments, same feed and 0.02 mm explicit advance each. One
+warmup then five launches per file on Linux x86-64 (Ryzen 5 3600, Debian
+13, Blood 0.0.23 and Clang 19). Wall time from before spawn through exit:
+file read, hash, validation, events, accounting, motion, full JSON to a
+local file. Warm filesystem cache, no fsync. Input MiB/s, **not** UI speed
+or a comparison with a different parser. Linux wait4 peak RSS in KiB for
+each child (may include pre-exec memory). Hash every input and each output.
+Verify line/move counts, geometry, changes and exact advances outside the
+timed section before reporting either case. No real model or vendor data.
+
+Binary SHA-256: `76288df00d58021c9738936b116b3cefc7edb02baacfbe1be210f8aecd1d4f8c` (one local build).
+
+**1,024 moves** · 16,420 input / 270,283 output bytes.
+Input SHA-256 `54809096dc45b8420bd35a23987d667210626b76c5b361b67283412a5f507b55`.
+Output SHA-256 `6d4877ac07c848516aed266fd0a1d0987273bcf44cd899fdbaeb0515542368bc`.
+Min / median / max: 6.62 / 7.57 / 7.77 MiB/s.
+
+| Run | Seconds | Peak KiB | MiB/s |
+| --- | ---: | ---: | ---: |
+| 1 | 0.002366353 | 18380 | 6.6175 |
+| 2 | 0.002263296 | 18380 | 6.9188 |
+| 3 | 0.002067455 | 18380 | 7.5742 |
+| 4 | 0.002016067 | 18380 | 7.7673 |
+| 5 | 0.002026115 | 18380 | 7.7287 |
+
+**99,000 moves** · 1,584,036 input / 26,126,995 output bytes.
+Input SHA-256 `7a5b31ee1d92d472c97524037561b2906652fef39afaf9c40ed10f0839726cbd`.
+Output SHA-256 `bdd9413301d72be1ebcc22c013fcd411f2011c1d7e678db49fc34b4d743145cb`.
+Min / median / max: 12.48 / 12.61 / 12.71 MiB/s.
+
+| Run | Seconds | Peak KiB | MiB/s |
+| --- | ---: | ---: | ---: |
+| 1 | 0.118875746 | 52236 | 12.7078 |
+| 2 | 0.119802209 | 52020 | 12.6096 |
+| 3 | 0.120006017 | 51968 | 12.5882 |
+| 4 | 0.121048940 | 52164 | 12.4797 |
+| 5 | 0.119461451 | 52128 | 12.6455 |
+
+## Offline boundary
+
+`tests/safety.py` runs via `tools/check` on Linux. Each child is limited to
+384 MiB address space, six CPU seconds and a ten-second timeout. Checked
+250,001 lines, 100,001 moves, excess selections/metadata, deep or malformed
+conditions, invalid UTF-8, containers, control bytes, giant numeric words,
+Unicode diagnostics, literal shell metacharacters, a read-only fixture, FIFO,
+symlink and missing file. Assert refusal or affected-field uncertainty, at
+most 128 diagnostics and 64 MiB of output on each case, correct late fatal
+diagnosis, and an unchanged source hash. Limits on the test subprocess are
+not claimed to be enforced by every possible CLI caller.
+
+Optional `tools/trace-reader` (strace 6.13 here) checks an isolated synthetic
+stdin invocation with a macro and profile text: only the initial executable,
+read-only loader cache/libc and exit were observed for the selected file,
+process and network calls. No spawned interpreter, socket, extra file or
+device. This is a runtime observation, not a proof about a compromised host.
+Library code has no effects. Entry code needs only argument access, read-only
+input and stdio; the host supplies those capabilities. Use an isolated input
+directory, not an adversarial filesystem. External programs in this document
+are test tools, not runtime dependencies.
+
+### Reviewed replay, not snapshot regeneration
+
+Run `python3 -B tests/replay.py` for the synthetic worked example and
+negative checks. After independent review of **local, read-only** exports:
+
+```sh
+python3 -B tests/replay.py --pair "$PAIR" --lock "$LOCK"
+python3 -B tests/replay.py --pair "$PAIR" --lock "$LOCK" --tower unknown
+```
+
+`LOCK` is a private JSON file in the shape of [this synthetic
+example](../engine/testdata/replay.json). Add the exact generator manifest
+SHA-256 as `manifest_sha256`, both effective settings' common digest as
+`profile_sha256`, use the manifest's slicer name/version and the offline
+firmware sentinel `unknown`. Anchor tuples are [line, selection kind, target,
+confirmation line]. Fill from separately annotated inputs, **not** from the
+executable under test. The harness checks bytes against the reviewed manifest,
+runs native Blood twice, requires exact output stability, and tests identities,
+certainty, derived advances, literal requests, declarations, unavailable
+measurements, estimate presence and source correspondence. It is not a parser.
+There is no accept/update mode. New inputs or semantics require a new review,
+including rechecking the per-event independent ledger before changing the lock.
+
+For the controlled pair the first run passed; unpriced JSON SHA-256
+`1e070ed5fcdb28d9ee01662fe3646dc0d96df4074b19650d6555418d075a77f2`.
+The counterfactual correctly failed at A.tower_basis (profile-include versus
+unresolved). The local suite also rejects a changed digest, changed certainty and replacing
+an absent declaration with zero. Nothing in this check authorizes publishing
+private fixtures, baselines, or an unreviewed replacement.
+
+The subsequent additive v1 layer breakdown intentionally changes JSON bytes.
+Its unpriced SHA-256 is `d662edf7846c0356cef3fc05512c5d9feaf86e95341c3576d858c5795fde38e6`.
+Compared every old field to the prior priced receipt: identical. Independent
+pre-analysis spans reconciled to 68 + 341 new (layer, tool, feature) buckets.
+The original aggregate/anchor lock still passes without changes.
+
+## One-command private proof
+
+Use this only with the two **reviewed Mark 01** exports. It is not a
+general importer. Follow [local setup](../README.md#run-locally), install
+Bubblewrap and strace, and stage the separately obtained pinned OctoPrint
+reference above. No service, printer, login or network is used during
+analysis. Run as a regular user with the Chrome sandbox enabled. Choose a
+**new** output directory outside the checkout and the input pair.
+
+```sh
+tools/check-proof "$PAIR" "$ORACLE" "$OCTOPRINT_REFERENCE" "$NEW_PRIVATE_DIR"
+(cd "$NEW_PRIVATE_DIR" && sha256sum --quiet -c files.sha256)
+```
+
+- `PAIR` is the sealed [generator output](../experiments/cc2).
+  `OCTOPRINT_REFERENCE` is the actual pinned `gcodeInterpreter.py` file,
+  not an installation directory. The test rejects different source bytes.
+- `ORACLE` is a separate private directory containing the reviewed replay
+  lock and independent A/B annotations. Never derive an expectation from
+  Kessho. The [viewer contract](../workbench/README.md#real-export-gate-opt-in-not-ci)
+  specifies `A.expected.json` and `B.expected.json`. The full check also
+  needs `lines`, `features` (source-ordered runs of [tool, layer, feature,
+  first line, last line, advance mm] over positive advances), `sum_mm` and
+  per-tool decimal maps `positive_mm`, `retracted_mm`, `commanded_mm`
+  (new high water), `debt_mm`, `requests_mm` (change requests only).
+  Supply independently estimated `estimated_grams` and `estimated_CAD`
+  using the [stated trial rates](proof.md#read-the-result). Missing files
+  are a failed gate. There is no fixture download or accept/update mode.
+- [The runner](../tools/check-proof) executes the native suite, deterministic
+  model and mutation check, process trace, independent reference comparison,
+  viewer tests, frozen replay and **expected** tower-policy rejection. It
+  requires priced file, framed stdin and browser JSON to be byte-identical.
+  [The ledger check](../tests/reconcile.py) reads only annotations and JSON,
+  never G-code. It checks every E term, request, confirmation, tower interval,
+  layer/role bin, tool ledger and priced delta on the exported viewer receipt.
+- The directory contains the two priced receipts, screenshots and browser
+  evidence in `ui/`, negative-control output, binary/input identities, raw
+  native samples in `native-bench.json`, and GUI samples in `view-bench.jsonl`.
+  Keep it private. Review [the performance budgets](view-budget.md) separately:
+  elapsed time and RSS are observations, not deterministic pass criteria.
+  The suite's small synthetic checks remain runnable without private evidence.
+
+This is an internal review of written plans. The real-pair files,
+independent expectations and screenshots are [not licensed for distribution](artifacts.md).
+Neither this check nor a passing build verifies quality, waste or physical operation.
+
+## Earlier integrated baseline · 2026-12-26 UTC
+
+These historical results precede Studio. They are not current test counts.
+The original check used a fresh export of the integrated Git index;
+no checkout metadata, home, credentials, external network interface or warm
+Blood cache inside the test namespace. Restored locked host dependencies
+offline. Verified the release manifest, archive and installed binary before
+running the command above with read-only jobs, annotations and reference.
+This is a local run, not a hosted CI result.
+
+- Debian 13.8, Ryzen 5 3600, Clang 19.1.7, Blood 0.0.23, Node 26.15.1,
+  Chrome 159.0.8154.112 with its sandbox enabled. Native `build/kessho`
+  SHA-256 `f1a3a342f636058276194c50e1e3c6cd8a8b1506578ee3ca7b565d7d72159daf`,
+  identical in the working build and the isolated build on this host.
+- 61/61 Blood tests from cold, three generated properties × 128 seeds,
+  clean check/lint/build, 11,110 finite traces, two Tear checks, rejected
+  double-count mutation, seven common-subset reference cases and the
+  offline process trace passed. 13/13 host and browser tests passed.
+- The [real pair](proof.md) reconciled on all 31,200 E words, 45 selection
+  pairs, 473 feature spans, 75 tower blocks and 409 layer buckets. File,
+  framed input and viewer JSON agreed byte for byte. The unknown-tower
+  counterfactual failed the sealed replay at `A.tower_basis` as required.
+  Verified seven annotated events, 20 source jumps, both linked paths
+  and ten private 1600 × 1000 captures.
+
+| Synthetic case | Observation |
+| --- | --- |
+| CLI · 1,024 / 99,000 moves | Median 7.78 / 11.84 MiB/s, peak 18,688 / 52,048 KiB |
+| WebGL2 · 98,304 paths | First view 2,872 ms, interactive median / p95 26.65 / 35.2 ms, full restore 1,462 ms |
+| Same input · no WebGL | First view 2,552 ms, source access 29 ms |
+| All four UI cases | Maximum sampled aggregate RSS 1,964,412 KiB |
+
+These repeat samples met the [predeclared targets](view-budget.md) using
+ANGLE SwiftShader. They do not measure a physical GPU, two maximum-size
+jobs at once, or print speed. Raw samples and manifests remain private.
+
+A separate fresh, CPU-pinned [re-slice](../experiments/cc2) reproduced
+all 11,662 and 33,642 lines except the generated timestamp at L2 in each
+file. Each embedded stream matched its plain export. The only changed
+project members were the command stream and its checksum. Two B sidecar
+fields (`sliced_time`, `sliced_time_with_cache`) changed from 1 to 0;
+these are [slicer runtime fields](https://github.com/elegooofficial/ElegooSlicer/blob/3f1042e9e44c4ad10a721d7c9432c8fe15205202/src/ElegooSlicer.cpp#L6270-L6271),
+not the declared print duration. Regeneration did **not** replace the
+reviewed inputs or their independent expectations.

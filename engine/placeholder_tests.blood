@@ -1,0 +1,21 @@
+namespace kessho
+
+test "an unfinished CuraEngine header cannot contribute a slicer-time delta" {
+    let a = ";FLAVOR:Marlin\n;TIME:6666\n;Filament used: 0m\n"
+    let b = ";Generated with Cura_SteamEngine 5.0.0\n; Ender 3 Custom Start G-code\nM83\n;LAYER:0\n;TYPE:SUPPORT-INTERFACE\nG1 E1\n;TIME_ELAPSED:580.368465"
+    let unset = analyze("${a};MINX:2.14748e+06\n;MAXX:-2.14748e+06\n${b}")
+    let final = analyze("${a};MINX:84.5\n;MAXX:150.499\n${b}")
+    assert unset.issues.any { i => i.code == "placeholder-header" && i.line == 2 }
+    assert fact(unset,"cura_time_s") == "6666" && fact(unset,"normal_time").is_empty()
+    assert unset.declared_s.is_none() && unset.measured_s.is_none()
+    assert unset.support_nm == MM && unset.advances_known
+    assert final.declared_s == .Some(6666)
+    assert compare(unset,final).declared_s.is_none() && compare(final,unset).declared_s.is_none()
+}
+
+test "conditional metadata cannot authorize or suppress a Cura declaration" {
+    let header = ";FLAVOR:Marlin\n;TIME:6666\n;Generated with Cura_SteamEngine 5.0.0\n; Ender 3 Custom Start G-code\n"
+    let guard = "SET_CONDITION A=OTHER\n;MINX:2.14748e+06\n;MAXX:-2.14748e+06\nSET_CONDITION_END A=OTHER\n"
+    let j = analyze("${header}${guard}M83\nG1 E1")
+    assert j.declared_s == .Some(6666) && !j.issues.any { i => i.code == "placeholder-header" }
+}

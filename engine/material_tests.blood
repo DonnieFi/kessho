@@ -1,0 +1,68 @@
+namespace kessho
+
+test "A retracts, B primes, A recovers after reset" {
+    let j = analyze("M83\nT0\nG1 E-2\nG92 E0\nT1\nG1 E3\nT0\nG1 E2.5")
+    assert j.advances_known && j.advance_nm == 3500000
+    assert j.tools[0].positive_nm == 2500000 && j.tools[0].retracted_nm == 2000000
+    assert j.tools[0].advance_nm == 500000 && j.tools[0].debt_nm == 0
+    assert j.tools[1].advance_nm == 3000000 && j.tools[1].recovered_nm == 0
+    assert j.moves[2].recovered_nm == .Some(2000000)
+    assert j.unclassified_nm == j.advance_nm
+}
+
+test "support, flushing into infill and tower are disjoint" {
+    let j = analyze("M83\nT0\n;TYPE:Support\nG1 E1\n;TYPE:Sparse infill\n; FLUSH_START\nG1 E2\n; FLUSH_END\n;TYPE:Prime tower\nG1 E3")
+    assert j.advances_known && j.advance_nm == 6*MM
+    assert j.moves[1].flush_line == 6 && j.moves[2].flush_line == 0
+    assert j.part_nm == 2*MM && j.support_nm == MM && j.tower_nm == 3*MM
+    assert j.buckets.len() == 3 && j.buckets[1].first == 7
+}
+
+test "requests are not movements; same-tool repeats are separate" {
+    let j = analyze("M6211 A1 T0 L200\nT0\nM6211 T0 L13\nT0\nM83\nG1 E1\nM6211 T1 L50\nT1\nG1 E2")
+    assert j.load_nm == 200*MM && j.change_nm == 50*MM && j.repeat_nm == 13*MM
+    assert j.request_count == 3 && j.changes == 1
+    assert j.advance_nm == 3*MM && j.measured_g.is_none()
+    assert j.issues.any { i => i.code == "hidden-channel-effects" }
+}
+
+test "ambiguous debt cannot be repaired by G92" {
+    let j = analyze("T0\nM83\nG1 E-2\nSET_CONDITION A=BED_MESH_DATEA B=1\nG1 E1\nSET_CONDITION_END A=BED_MESH_DATEA\nG92 E0\nG1 E3")
+    assert !j.advances_known && !j.tools[0].debt_known
+    assert j.moves[1].advance_nm.is_none() && j.moves[1].recovered_nm.is_none()
+    assert j.tools[0].positive_nm == 3*MM
+}
+
+test "bounds and missing prior E make silent totals impossible" {
+    let huge = analyze("T0\nM83\nG1 E10001")
+    assert huge.state == "invalid" && !huge.advances_known
+    let unknown = analyze("T1\nM82\nG1 E100\nG1 E105")
+    assert unknown.moves[0].e_nm.is_none()
+    assert !unknown.advances_known && unknown.moves[1].advance_nm.is_none()
+}
+
+test "numbered layers take precedence over a pre-change wipe" {
+    let j = analyze("T0\nM83\n;LAYER:1\n;LAYER_CHANGE\n;Z:0.4\nG92 E0\nG1 E-.7\n;WIPE_START\nG1 X2 Y3 E-.1\n;WIPE_END\n;LAYER:2\nG1 E.8")
+    assert j.layers.len() == 2 && j.layers[1].line == 11
+    assert j.layers[1].z_nm == .Some(400000)
+    assert j.moves[0].layer == 1 && j.moves[2].layer == 2
+    let plain = analyze(";LAYER_CHANGE\n;Z:.2\nG1 X0 Y0 Z.2")
+    assert plain.layers.len() == 1 && plain.layers[0].z_nm == .Some(200000)
+}
+
+test "unknown E movement on a known channel does not cancel other channels" {
+    let j = analyze("T0\nM83\nG1 E-2\nT1\nG2 I2 E4\nT0\nG1 E3")
+    assert j.tools[0].debt_known && !j.tools[1].debt_known
+    assert j.moves[1].advance_nm == .Some(MM)
+    assert !j.advances_known
+}
+
+test "layer ledger preserves occurrence, source, recovery and no-layer terms" {
+    let j = analyze("T0\nM83\n;TYPE:Custom\nG1 E2\n;LAYER:1\n;TYPE:Inner wall\nG1 E1\nG1 E-1\n;LAYER:1\nG1 E3\nT1\nG1 E4\n;LAYER:0\nG1 E1")
+    assert j.unlayered_nm == 3*MM && j.advance_nm == 10*MM
+    assert j.layers.len() == 2 && j.layers[0].advance_nm == MM
+    assert j.layers[1].advance_nm == 6*MM && j.layers[1].buckets.len() == 2
+    assert j.layers[1].buckets[0].first == 10 && j.layers[1].buckets[0].advance_nm == 2*MM
+    assert j.layers[1].buckets[1].tool == 1 && j.layers[1].buckets[1].last == 12
+    assert j.issues.any { i => i.code == "layer-order" }
+}

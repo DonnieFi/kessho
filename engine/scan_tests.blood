@@ -1,0 +1,18 @@
+namespace kessho
+
+test "source lines, comments, CRLF and opcode boundaries" {
+    let result = probe(";T1\r\n  T0; first\r\nG1 X5 E1\nG10\n\tT3\nT30\nT4")
+    assert result.selections == [Selection { line: 2, tool: 0 }, Selection { line: 5, tool: 3 }]
+    assert result.linear_records == 1
+    assert result.unsupported == [4, 6, 7]
+    assert std.json.decode<Probe>(std.json.encode(result))? == result
+}
+
+test "UTF-8 data stays inert and comments cannot inject a tool" (seed: u64, mut t: std.Tape) {
+    let tool = t.pick(4)
+    let n = t.pick(1000)
+    let result = probe(" ; 結晶 T$n\nT$tool ; T$n\nG1 X$n ; T3")
+    assert result.selections == [Selection { line: 2, tool }]
+    assert result.linear_records == 1
+    assert result.unsupported.is_empty()
+}

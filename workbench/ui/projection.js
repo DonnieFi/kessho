@@ -1,0 +1,136 @@
+// Index the wire records for display. Never interpret a G-code command here.
+export const home = () => ({ yaw: 0.32, pitch: 0.71, zoom: 1, x: 0, y: 0 })
+export const valid = d => d && d.job.state !== 'invalid'
+export const layer = d => d.job.layers[d.index]
+export const layerLabel = (d, id, line) => id ? 'Layer ' + id :
+  line < d.job.layers[0]?.line ? 'Preamble' : 'Unlayered'
+export const declarations = (d, key) => d.job.facts.filter(f => f.key === key)
+export const current = d => d.pick?.item
+export const transitions = d => d.job.selections.filter(e => e.kind !== 'confirm')
+
+export function markerAt(layers, line) {
+  let start = 0, end = layers.length
+  while (start < end) {
+    const mid = (start + end) >>> 1
+    if (layers[mid].line <= line) start = mid + 1
+    else end = mid
+  }
+  return start - 1
+}
+
+export function inScope(d, p) {
+  if (d.scope === 'plate') return true
+  if (d.scope === 'part') return p.group === 'part' || p.group === 'support'
+  return d.scope === p.group
+}
+
+export function matches(d, p) {
+  return inScope(d, p) && (p.fresh || d.nonDeposit) &&
+    (!d.feature || d.feature === p.m.feature) && (d.tool == null || d.tool === p.m.tool)
+}
+
+export function linesFor(job, bytes) {
+  if (job.state === 'invalid') return []
+  const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  const lines = raw.split(/\r?\n/)
+  if (lines.at(-1) === '') lines.pop()
+  if (lines.length !== job.lines) throw Error('Source line count does not match receipt.')
+  return lines
+}
+
+export function hasSegment(m) {
+  const a=m.from_nm,b=m.to_nm
+  return !!(m.xyz && a && b && (a.x!==b.x || a.y!==b.y || a.z!==b.z))
+}
+
+function indexPaths(job) {
+  const roles = new Map(job.buckets.map(b => [b.tool + '/' + b.feature, b.group]))
+  const paths = []
+  for (const m of job.moves) {
+    const a = m.from_nm, b = m.to_nm
+    if (!hasSegment(m)) continue
+    const v = p => [p.x / 1e6, p.y / 1e6, p.z / 1e6]
+    paths.push({ m, a: v(a), b: v(b), fresh: m.advance_nm > 0,
+      group: roles.get(m.tool + '/' + m.feature) || 'other',
+      index: m.layer === 0 ? -1 : markerAt(job.layers, m.line) })
+  }
+  return paths
+}
+
+export function project(job, input) {
+  const paths = job.state === 'invalid' ? [] : indexPaths(job)
+  const d = { job, source: linesFor(job, input.bytes), paths,
+    name: input.name, sample: input.sample, camera: home(),
+    scope: !input.sample && paths.some(p => p.fresh && p.group === 'part') ? 'part' : 'plate',
+    mode: input.sample ? 'paths' : 'cut', clip: 0.47, feature: '', tool: null,
+    nonDeposit: !paths.some(p => p.fresh), index: -1, pick: null, focus: null }
+  if (!valid(d)) return d
+  // A scrub should touch one layer, not scan a hundred thousand motions.
+  d.byLayer = new Map()
+  for (const p of paths) {
+    if (!d.byLayer.has(p.index)) d.byLayer.set(p.index, [])
+    d.byLayer.get(p.index).push(p)
+  }
+  const middle = Math.max(0, Math.ceil(job.layers.length / 2) - 1)
+  const sparse = job.layers.findIndex(l => l.buckets.some(b => b.feature === 'Sparse infill'))
+  seek(d, sparse >= 0 ? sparse : middle)
+  if (input.sample) choose(d, 'selection', transitions(d).find(e => e.kind === 'change'))
+  return d
+}
+
+export function visibleLayer(d) {
+  return (d.byLayer.get(d.index) || []).filter(p => matches(d, p))
+}
+
+export function seek(d, index) {
+  d.index = Math.min(d.job.layers.length - 1, Math.max(0, index))
+  const visible = visibleLayer(d)
+  const sparse = visible.filter(p => p.m.feature === 'Sparse infill' && p.fresh)
+  const candidates = sparse.length ? sparse : visible.filter(p => p.fresh)
+  // Prefer a point in the revealed half, not the first command under a cap.
+  const center = p => p.a[0] + p.b[0]
+  candidates.sort((a,b) => center(a) - center(b))
+  const selected = candidates[Math.floor(candidates.length / 4)] || visible[0]
+  d.focus = selected || null
+  d.pick = selected ? { type: 'path', item: selected.m } :
+    layer(d) ? { type: 'marker', item: layer(d) } : null
+}
+
+// A selection is a source event, not a fabricated XYZ point. Only highlight
+// the next resolved positive path before another logical selection.
+export function following(d, event) {
+  const next = d.job.selections.find(e => e.line > event.line && e.kind !== 'confirm')
+  return d.paths.find(p => p.fresh && p.m.line > event.line &&
+    (!next || p.m.line < next.line) && p.m.tool === event.target)
+}
+
+export function choose(d, type, item) {
+  if (!item || !valid(d)) return
+  d.pick = { type, item }
+  if (type === 'selection' || type === 'path' || type === 'marker')
+    d.index = item.layer === 0 ? -1 : markerAt(d.job.layers, item.line)
+  d.focus = (type === 'selection' ? following(d, item) :
+    d.paths.find(p => p.m.line === item.line)) || null
+  if (d.focus) {
+    if (!inScope(d, d.focus)) {
+      d.scope = ['part', 'tower'].includes(d.focus.group) ? d.focus.group : 'plate'
+      d.camera = home()
+    }
+    if (!matches(d, d.focus)) {
+      d.feature = ''
+      d.tool = null
+      if (!d.focus.fresh) d.nonDeposit = true
+    }
+  }
+}
+
+export function address(d, line) {
+  if (!Number.isInteger(line) || line < 1 || line > d.source.length) return
+  const j = d.job
+  for (const [type, list] of [['selection', j.selections], ['path', j.moves], ['marker', j.layers],
+    ['issue', j.issues], ['branch', j.branches], ['fact', j.facts]]) {
+    const item = list.find(it => it.line === line)
+    if (item) return choose(d, type, item)
+  }
+  choose(d, 'source', { line })
+}

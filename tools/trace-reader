@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Optional Linux observation: stdin on the pinned, dynamically linked build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=$(mktemp build/trace-XXXXXXXX)
+rc=0
+printf '%s\n' T0 M83 '; post_process = ignored' 'RUN_MACRO FILE=ignored' |
+  strace -qq -f -o "$out" -e trace=%network,%process,open,openat,creat,rename,unlink \
+    build/kessho --json - >/dev/null || rc=$?
+test "$rc" -eq 1
+test "$(grep -c 'execve(' "$out")" -eq 1
+if grep -Ev '^[0-9]+ +(execve\("build/kessho"|exit_group\(1\)|openat\(AT_FDCWD, "/(etc/ld\.so\.cache|(usr/)?lib[^"]*\.so[^"]*)", O_RDONLY)' "$out"; then
+  echo 'Unexpected system call. Inspect the trace.' >&2
+  exit 1
+fi
+echo "Observed only loader reads and initial process: $out"
