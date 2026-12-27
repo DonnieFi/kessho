@@ -1,0 +1,23 @@
+#!/usr/bin/python3 -ISB
+"""Read one sanitized recording, or replay a named synthetic case."""
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations"))
+from canvas import LIMIT, replay
+from canvas_examples import example
+
+args = sys.argv[1:]
+raw = b""
+if args == ["--stdin"]:
+    try:
+        raw = sys.stdin.buffer.read(LIMIT + 1)
+    except OSError:
+        pass
+elif len(args) == 2 and args[0] == "--example":
+    raw = example(args[1])
+
+code, result = replay(raw)
+print(json.dumps(result, separators=(",", ":")))
+sys.exit(code)

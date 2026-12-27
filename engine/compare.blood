@@ -140,3 +140,31 @@ pub fn compare(a: Job, b: Job) -> Comparison {
     }
     out
 }
+
+// Keep the native CLI and buffer-only readers on the same receipt rules.
+pub fn finish_report(move report: Report) -> Report {
+    // Early rejection can precede import_slicer. Never label a rejected
+    // export as a CC2 trace or invent a successful profile binding.
+    if (report.jobs.any { j => j.state == "invalid" || !fact(j,"import_slicer").is_empty() }) {
+        report.rules = "exports/1"
+        if (report.jobs.any { j => j.moves.any { m => m.arc.is_some() } }) {
+            report.rules = "exports/2"
+            report.assumptions.push("P1S G17 XY arcs use relative IJ and signed radians. Timing uses start radius. Marked E can include recovery and excludes unresolved terms.")
+        }
+        report.assumptions[0] = "Profile mm; tool-local E and recovery, not measured. Single-extruder Marlin defaults to T0 and G90/G91 set E mode. Griffin machine prime excluded."
+        report.assumptions.push("Cura marker 0 is layer 1; Z from first resolved advance. PrusaSlicer LAYER_CHANGE is authoritative. Profile choices validate imports, not physical devices.")
+        if !(report.jobs.any { j => j.state != "invalid" }) {
+            report.assumptions = ["No accepted input; partial values are not accounting results."]
+        }
+        for i in 0..report.jobs.len() {
+            let side = if i == 0 { "A" } else { "B" }
+            let model = if report.jobs[i].state == "invalid" { "invalid input" } else { accounting_model(report.jobs[i]) }
+            report.assumptions.push("${side}: ${model}")
+        }
+    }
+    if report.jobs.len() == 2 {
+        let delta = compare(report.jobs[0], report.jobs[1])
+        report.comparison = .Some(delta)
+    }
+    report
+}

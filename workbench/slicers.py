@@ -29,12 +29,8 @@ IMAGES = {
              "aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594"),
 }
 # One digest covers the complete resolved stock triplet and all ancestor digests.
-PRESETS = {
-    "elegoo-cc2": "a3d5dabd510ecc2982618f6ed5ba9e0a068bc5a0271f3b38f72bd6e0cc651f82",
-    "orca-cc2": "335be02c0709809d74b601826e407d611200c5e1853bcc99294d7adcb789b9fa",
-    "bambu-p1s": "5ba3c803b42a1b274eb8c36846205eff1a5fc5f435abfa293ae2b88cd416c38a",
-    "orca-p1s": "0b589c8921fcac72acbeb15f64912f0be00ceeb457c4487d2cbac31d3bc454dc",
-}
+PRESETS = {target: digest for digest, target in
+           (line.split("  ") for line in (ROOT / "tools/slicer-presets.sha256").read_text().splitlines())}
 PRINTERS = {
     "cc2": ("Elegoo Centauri Carbon 2", "Elegoo", "klipper", "256",
             ["246x0", "256x0", "256x20", "246x20"]),
@@ -108,7 +104,8 @@ def preset(target):
     raw = read_file(INSTALL / (target + ".json"), MIB)
     require(sha256(raw).hexdigest() == PRESETS[target], "Local printer preset checksum failed.")
     data = json.loads(raw)
-    require(all(not data[k].get("post_process") for k in KINDS), "Post-processing is disabled.")
+    require(all(data[k].get("post_process", []) in ([], "") for k in KINDS),
+            "Post-processing is disabled.")
     return data
 
 
@@ -131,7 +128,7 @@ def prepare(work, target, layer, infill, support):
     return data, overrides
 
 
-def run(engine, work, output):
+def run(engine, work, output, two=False):
     image = Path.cwd() / "engine.AppImage"
     image_copy(INSTALL / (engine + ".AppImage"), image, engine)
     command = [
@@ -140,7 +137,9 @@ def run(engine, work, output):
         "--nofile=512", "--", "/slicer.AppImage", "--appimage-extract-and-run",
         "--datadir", "/tmp/config", "--debug", "1",
         "--load-settings", "/input/machine.json;/input/process.json",
-        "--load-filaments", "/input/filament.json", "--load-assemble-list", "/input/assembly.json",
+        "--load-filaments", "/input/filament-0.json;/input/filament-1.json" if two else "/input/filament.json",
+        "--load-assemble-list", "/input/assembly.json",
+        *(["--allow-multicolor-oneplate"] if two else []),
         *(["--strict"] if engine == "orca" else []),
         "--outputdir", "/out", "--slice", "1", "--export-3mf", "project.3mf",
         "--export-settings", "/out/effective.json",
@@ -153,7 +152,7 @@ def run(engine, work, output):
     require(response.returncode == 0, "Offline slicing failed. Check Bubblewrap and the printer profile.")
 
 
-def resolved(target, stock, overrides, actual):
+def resolved(target, stock, overrides, actual, painted_settings=None):
     engine, printer = target.split("-")
     model, _, flavor, height, exclusions = PRINTERS[printer]
     expected = dict(overrides, printer_model=model, printer_settings_id=stock["machine"]["name"],
@@ -165,6 +164,9 @@ def resolved(target, stock, overrides, actual):
                     nozzle_volume_type=["Standard"])
     if engine == "orca":
         expected["enable_arc_fitting"] = "disabled"
+    if painted_settings:
+        expected.update(painted_settings)
+        expected["filament_settings_id"] = [stock["filament"]["name"]]*2
     for key, value in expected.items():
         require(actual.get(key) == value, f"Slicer did not preserve {key}.")
     for key in ("machine_start_gcode", "machine_end_gcode"):
@@ -175,7 +177,7 @@ def resolved(target, stock, overrides, actual):
         # the selected nozzle's value, just as the G-code header does.
         values = actual[key]
         if isinstance(values, list):
-            if len(values) == 1:
+            if len(values) == 1 or painted_settings and key == "filament_max_volumetric_speed":
                 return float(values[0])
             field = "filament_extruder_variant" if key.startswith("filament_") else "print_extruder_variant"
             variants = actual[field]
@@ -295,14 +297,22 @@ def identity(data):
 
 
 def slice_target(target, layer, infill, support):
+    two = target == "elegoo-cc2-painted"
+    if two:
+        target = "elegoo-cc2"
     work, output = Path.cwd() / "input", Path.cwd() / "out"
     original = read_file(work / "model.stl", 8*MIB)
     triangles, dimensions = input_shape(original)
     stock, overrides = prepare(work, target, layer, infill, support)
+    if two:
+        # Import only from the trusted application alongside this launcher.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import painted
+        paint = painted.prepare(work, original, stock, json.loads(read_file(work / "paint.json", 1024)), dimensions)
     engine, _ = target.split("-")
     name, version, image_hash = IMAGES[engine]
     output.mkdir()
-    run(engine, work, output)
+    run(engine, work, output, two)
     result = json.loads(read_file(output / "result.json", MIB))
     plate, = result["sliced_plates"]
     require(result["return_code"] == 0 and result["plate_index"] == plate["id"] == 1 and
@@ -311,20 +321,32 @@ def slice_target(target, layer, infill, support):
             "Slicer reported warnings or changed the plate. Review the mesh in the external slicer.")
     raw = read_file(output / "effective.json", MIB)
     actual = json.loads(raw)
-    options = resolved(target, stock, overrides, actual)
+    options = resolved(target, stock, overrides, actual, painted.settings(paint) if two else None)
     program = read_file(output / "plate_1.gcode", 16*MIB)
     project = output / "project.3mf"
     bundle = read_file(project, 16*MIB)
-    verify_project(bundle, program, actual, original, triangles, dimensions)
-    return dict(format="kessho-slice/2", target=target,
+    if two:
+        require(painted.verify(bundle, program, actual, original, paint, MESH_TOLERANCE_MM) == 3*triangles,
+                "Incomplete placed geometry.")
+    else:
+        verify_project(bundle, program, actual, original, triangles, dimensions)
+    manifest = dict(format="kessho-slice/2", target=target,
                 input=dict(**identity(original), triangles=triangles, dimensions=dict(zip("xyz", dimensions))),
                 preset=dict(sha256=PRESETS[target], sources=stock["sources"], overrides=overrides,
+                            inputs={k: identity(encode(stock[k])) for k in KINDS},
                             printerModel=actual["printer_model"], printerSettingsId=actual["printer_settings_id"],
                             printSettingsId=actual["print_settings_id"], filamentSettingsId=actual["filament_settings_id"][0]),
                 slicer=dict(name=name, version=version, sha256=image_hash),
                 placement=dict(centerXYmm=[128, 128], zBaseMm=0, copies=1, filamentIndex=1,
                                checkedTriangleCorners=3*triangles, toleranceMm=MESH_TOLERANCE_MM),
                 effective=identity(raw), settings=options, output=identity(program), project=identity(bundle))
+    if two:
+        manifest["format"] = "kessho-painted/1"
+        manifest["paint"] = paint
+        manifest["placement"].pop("filamentIndex")
+        manifest["preset"]["inputs"] = dict(machine=identity(encode(stock["machine"])),
+                                              process=paint["process"], filaments=paint["filaments"])
+    return manifest
 
 
 if __name__ == "__main__":

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; worker-src blob:; script-src '@@SCRIPT_HASH@@' 'wasm-unsafe-eval'; style-src '@@STYLE_HASH@@'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kessho · Offline reader</title>
+  <style>@@STYLE@@</style>
+</head>
+<body>
+  <header><b>Kessho</b><span>Offline reader</span><small>Wasm experiment</small></header>
+  <main>
+    <h1>Read a written plan</h1>
+    <p>Open a local G-code export or compare two. Files stay in this browser tab.</p>
+    <div class="layout">
+      <section aria-labelledby="files">
+        <h2 id="files">Local files</h2>
+        <fieldset id="options">
+          <label for="a">File A</label>
+          <input id="a" type="file" accept=".gcode,.gc,.gco,.txt">
+          <label for="b">File B <span>optional</span></label>
+          <input id="b" type="file" accept=".gcode,.gc,.gco,.txt">
+          <label for="tower">Wipe tower policy</label>
+          <select id="tower">
+            <option value="profile">Use profile evidence</option>
+            <option value="unknown">Leave unresolved</option>
+            <option value="include">Assume included</option>
+            <option value="skip">Assume skipped</option>
+          </select>
+        </fieldset>
+        <p>Up to 1 MiB per file. Automatic import profiles. Larger exports need the native reader.</p>
+        <div class="actions">
+          <button id="start" disabled>Analyze</button>
+          <button id="cancel" hidden>Cancel</button>
+          <button id="clear">Clear</button>
+        </div>
+        <p id="status" role="status">Choose file A to begin.</p>
+      </section>
+      <section aria-labelledby="title">
+        <div class="actions">
+          <h2 id="title">Receipt</h2>
+          <a id="save" download="kessho-receipt.json" hidden>Download JSON</a>
+        </div>
+        <div id="output">
+          <p>See source references, declared time, tool changes and estimated mass. Compare B minus A where the same rules apply.</p>
+          <p>Download the full JSON for line evidence, assumptions and warnings. It may include private file metadata.</p>
+        </div>
+      </section>
+    </div>
+    <footer>Plan evidence only. No printer access, measured consumption or printability check.</footer>
+  </main>
+  <script type="module">@@SCRIPT@@</script>
+</body>
+</html>

@@ -181,7 +181,7 @@ export function plate(host) {
     renderer.setSize(w,h,false)
     request()
   }
-  function set(view,p,sameModel=true,envelope=[215,215,250]) {
+  function set(view,p,sameModel=true,envelope=[215,215,250],colours=null) {
     floor.material.uniforms.halfBed.value.set(envelope[0]/2,envelope[1]/2)
     if (view.vertices===current?.vertices) { request(); return }
     const previous=plan
@@ -194,6 +194,12 @@ export function plate(host) {
     model=view.vertices
     const old=object.geometry
     object.geometry=drawing(model)
+    if (colours) object.geometry.setAttribute('color',new T.BufferAttribute(colours,3))
+    if (paint.vertexColors!==!!colours) {
+      paint.vertexColors=!!colours
+      paint.color.set(colours?0xffffff:0xbc1e06)
+      paint.needsUpdate=true
+    }
     old.dispose()
     const e=Math.max(...view.size,.05)
     key.position.set(e*1.28,e*.6,e*2.18)

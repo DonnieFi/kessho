@@ -1,0 +1,298 @@
+namespace kessho
+
+// An optional observation of already accepted comments. Never alter the
+// cursor, restore a mode or dispatch a command from a marker.
+pub struct PhaseMarks {
+    pub enabled: bool = false,
+    pub total_time: u64 = 0,
+    pub normal_time: u64 = 0,
+    pub begin: u64 = 0,
+    pub end: u64 = 0,
+    pub custom: u64 = 0,
+    pub last_marker: u64 = 0,
+    pub cc_start: u64 = 0,
+    pub cc_end: u64 = 0,
+    pub p1_start: u64 = 0,
+    pub p1_end: u64 = 0,
+    pub filament_start: u64 = 0,
+    pub filament_end: u64 = 0,
+    pub wipe_start: u64 = 0,
+    pub wipe_end: u64 = 0,
+}
+
+// A second occurrence makes the anchor unusable, even if it looks better.
+priv fn anchor(before: u64, line: u64) -> u64 {
+    if before == 0 { line } else { LINES_MAX + 1 }
+}
+
+pub fn phase_mark(note: str, line: u64, mut m: PhaseMarks) {
+    if note.starts_with("estimated printing time (normal mode) = ") { m.normal_time = line }
+    if note.starts_with("total estimated time:") ||
+        (note.starts_with("model printing time:") && note.contains("; total estimated time:")) {
+        m.total_time = line
+    }
+    // A later layer or feature can contradict a putative shutdown even
+    // when the intervening commands lost their position or material state.
+    if note.starts_with("TYPE:") || note.starts_with("FEATURE:") || note.starts_with("LAYER:") ||
+        note == "CHANGE_LAYER" || note == "LAYER_CHANGE" { m.last_marker = line }
+    match note {
+        "EXECUTABLE_BLOCK_START" => { m.begin = anchor(m.begin,line) },
+        "EXECUTABLE_BLOCK_END" => { m.end = anchor(m.end,line) },
+        "TYPE:Custom" | "FEATURE: Custom" => { m.custom = line },
+        "===== CC2_START_GCODE ================" => { if m.custom + 1 == line { m.cc_start = anchor(m.cc_start,line) } },
+        "===== CC2_END_GCODE ================" => { m.cc_end = anchor(m.cc_end,line) },
+        "===== machine: P1S-0.4 ========================" => { if m.custom + 1 == line { m.p1_start = anchor(m.p1_start,line) } },
+        "MACHINE_END_GCODE_START" => { m.p1_end = anchor(m.p1_end,line) },
+        "filament start gcode" => { m.filament_start = anchor(m.filament_start,line) },
+        "filament end gcode" => { m.filament_end = anchor(m.filament_end,line) },
+        "===== wipe nozzle ===============================" => { m.wipe_start = anchor(m.wipe_start,line) },
+        "===== wipe nozzle end ================================" => { m.wipe_end = anchor(m.wipe_end,line) },
+        _ => {},
+    }
+}
+
+@derive(std.Json, Copy)
+pub struct Span {
+    pub first: u64,
+    pub last: u64,
+}
+
+@derive(std.Json)
+pub struct Regions {
+    pub startup: Option<Span> = .None,
+    pub wipe: Option<Span> = .None,
+    pub model: Option<Span> = .None,
+    pub shutdown: Option<Span> = .None,
+}
+
+@derive(std.Json, Copy)
+pub struct Records {
+    pub count: u64 = 0,
+    pub first: u64 = 0,
+    pub last: u64 = 0,
+}
+
+priv fn observe(line: u64, mut rows: Records) {
+    if rows.count == 0 { rows.first = line }
+    rows.last = line
+    rows.count += 1
+}
+
+@derive(std.Json)
+pub struct Location {
+    pub line: u64,
+    pub code: str,
+    pub severity: str,
+    pub phase: str,
+}
+
+@derive(std.Json)
+pub struct InsightJob {
+    pub sha256: str,
+    pub state: str,
+    pub suppressed: u64,
+    pub findings: Vec<Location> = [],
+    pub regions: Regions = Regions {},
+    pub printer: str = "",
+    pub slicer: str = "",
+    pub time_scope: str = "unknown",
+    pub declared_s: Option<u64> = .None,
+    pub time_line: u64 = 0,
+    pub model_s: Option<u64> = .None,
+    pub model_line: u64 = 0,
+    pub declared_micro_g: Option<i64> = .None,
+    pub mass_line: u64 = 0,
+    pub measured_s: Option<f64> = .None,
+    pub feed_s: Option<f64> = .None,
+    pub rest_s: Option<f64> = .None,
+    pub accel_mm_s2: f64 = 1000.0,
+    pub motion_known: bool = false,
+    pub motion: Records = Records {},
+    pub xyz_gaps: Records = Records {},
+    pub model_xyz_gaps: Records = Records {},
+    pub advances_known: bool = false,
+    pub path_basis: str = "unknown",
+    pub part: Records = Records {},
+    pub support: Records = Records {},
+}
+
+@derive(std.Json)
+pub struct InsightDelta {
+    pub declared_s: Option<i64>,
+    pub declared_micro_g: Option<i64>,
+    pub lower_time: str,
+    pub lower_mass: str,
+    pub model_s: Option<i64> = .None,
+    pub feed_s: Option<f64> = .None,
+    pub part_paths: Option<i64> = .None,
+    pub support_paths: Option<i64> = .None,
+    pub verdict: str = "No justified winner. Exports alone cannot verify the same model, pose and requested settings.",
+}
+
+@derive(std.Json)
+pub struct Insights {
+    pub schema: str = "kessho.insights/1",
+    pub direction: str = "B - A",
+    pub jobs: Vec<InsightJob> = [],
+    pub comparison: Option<InsightDelta> = .None,
+    pub scope: str = "Slicer estimates only. Motion covers resolved XYZ. Path counts are marked XY subtotals. Warning locations do not bound missing effects. No quality, causality or measurement inferred.",
+}
+
+priv fn within(span: Option<Span>, line: u64) -> bool {
+    if span is .Some(s) { return s.first <= line && line <= s.last }
+    false
+}
+
+priv fn location(r: Regions, line: u64) -> str {
+    if within(r.startup,line) { return "startup" }
+    if within(r.model,line) { return "model" }
+    if within(r.shutdown,line) { return "shutdown" }
+    "unclassified"
+}
+
+// Classify only spans supported by the pinned export grammar AND the
+// ordered native ledger. Never call everything before/after a layer a
+// machine routine. A missing end fence leaves the trailing gap unclassified.
+priv fn regions(job: Job, m: PhaseMarks, side: InsightJob) -> Regions {
+    let r = Regions {}
+    let last = std.num.max(side.part.last,side.support.last)
+    if job.layers.is_empty() || last == 0 { return r }
+    let first = job.layers[0].line
+    if first > last { return r }
+    r.model = .Some(Span { first, last })
+    if m.begin == 0 || m.begin >= first || m.end <= last || m.end > job.lines { return r }
+    let cc2 = side.printer == "cc2"
+    if !cc2 && side.printer != "p1s" { return r }
+    let start = if cc2 { m.cc_start } else { m.p1_start }
+    if start > m.begin && start < m.filament_start && m.filament_start < first {
+        r.startup = .Some(Span { first: start, last: m.filament_start })
+        if !cc2 && start < m.wipe_start && m.wipe_start < m.wipe_end && m.wipe_end < m.filament_start {
+            r.wipe = .Some(Span { first: m.wipe_start, last: m.wipe_end })
+        }
+    }
+    let end = m.filament_end
+    if m.custom != m.last_marker || m.custom <= last ||
+        m.custom <= job.layers[job.layers.len()-1].line || end >= m.end { return r }
+    let matched = if cc2 { end == m.custom+1 && m.cc_end == end+1 && m.cc_end < m.end }
+        else if side.slicer == "bambu" { m.p1_end == m.custom+1 && end == m.p1_end+1 }
+        else { end == m.custom+1 }
+    if matched {
+        r.model = .Some(Span { first, last: m.custom-1 })
+        r.shutdown = .Some(Span { first: m.custom, last: m.end })
+    }
+    r
+}
+
+priv fn unique_line(job: Job, key: str) -> u64 {
+    if fact(job,key).is_empty() { return 0 }
+    for f in job.facts { if f.key == key { return f.line } }
+    0
+}
+
+priv fn motion_gap(m: Motion) -> bool {
+    m.xyz && (m.from_nm.is_none() || m.to_nm.is_none() ||
+        (m.from_nm != m.to_nm && m.feed_nm_min.is_none()))
+}
+
+// Count one native record per qualified path, including a resolved arc
+// once. A positive P1S E term can include recovery and never proves advance.
+priv fn observe_move(m: Motion, p1s: bool, mut side: InsightJob) {
+    if !m.xyz { return }
+    if motion_gap(m) {
+        observe(m.line,mut side.xyz_gaps)
+    } else if m.from_nm != m.to_nm { observe(m.line,mut side.motion) }
+    if m.layer == 0 || m.feature_line == 0 { return }
+    let .Some(a) = m.from_nm else { return }
+    let .Some(b) = m.to_nm else { return }
+    if a.x == b.x && a.y == b.y { return }
+    let value = if p1s { m.e_nm } else { m.advance_nm }
+    if (value ?? 0) <= 0 { return }
+    let role = feature_group(m.feature)
+    if role == "part" || (p1s && m.feature == "Floating vertical shell") { observe(m.line,mut side.part) }
+    else if role == "support" { observe(m.line,mut side.support) }
+}
+
+pub fn insight_job(job: Job, marks: PhaseMarks) -> InsightJob {
+    let side = InsightJob { sha256: job.sha256.clone(), state: job.state.clone(), suppressed: job.suppressed }
+    if job.state != "invalid" {
+        side.printer = fact(job,"import_printer").to_owned()
+        side.slicer = fact(job,"import_slicer").to_owned()
+        if side.slicer.is_empty() && !fact(job,"slicer").is_empty() {
+            side.slicer = "elegoo"
+            side.printer = "cc2"
+        }
+        let p1s = side.printer == "p1s"
+        side.declared_s = job.declared_s
+        side.declared_micro_g = job.declared_micro_g
+        side.measured_s = job.measured_s
+        side.model_s = duration(fact(job,"model_time"))
+        if side.declared_s.is_some() {
+            side.time_line = unique_line(job,"normal_time")
+            side.time_scope = if side.time_line == marks.total_time { "total" }
+                else if side.time_line == marks.normal_time { "normal mode" }
+                else if side.slicer == "cura" { "header" } else { "unknown" }
+        }
+        if side.model_s.is_some() { side.model_line = unique_line(job,"model_time") }
+        if side.declared_micro_g.is_some() { side.mass_line = unique_line(job,"total_g") }
+        side.motion_known = job.motion_known
+        side.advances_known = job.advances_known
+        side.accel_mm_s2 = job.timing.accel_mm_s2
+        if job.timing.segments > 0 {
+            side.feed_s = .Some(job.timing.feed_s)
+            side.rest_s = .Some(job.timing.rest_s)
+        }
+        side.path_basis = if p1s { "positive E" } else { "positive advance" }
+        for m in job.moves { observe_move(m,p1s,mut side) }
+        side.regions = regions(job,marks,side)
+        if side.xyz_gaps.count > 0 && side.regions.model.is_some() {
+            for m in job.moves {
+                if motion_gap(m) && within(side.regions.model,m.line) { observe(m.line,mut side.model_xyz_gaps) }
+            }
+        }
+    }
+    // Preserve order and cardinality, including more than one issue at
+    // the same address. Never expose free-form command strings to agents.
+    for e in job.issues {
+        side.findings.push(Location { line: e.line, severity: e.severity.clone(),
+            code: e.code.clone(), phase: location(side.regions,e.line) })
+    }
+    side
+}
+
+// A lower *declaration* is an ordering, not a recommendation. Only the
+// Studio transfer can bind both exports to a common posed design.
+priv fn lower(delta: Option<i64>) -> str {
+    let .Some(v) = delta else { return "unknown" }
+    if v < 0 { "B" } else if v > 0 { "A" } else { "tie" }
+}
+
+pub fn insight_delta(a: InsightJob, b: InsightJob, d: Comparison) -> InsightDelta {
+    let out = InsightDelta { declared_s: d.declared_s, declared_micro_g: d.declared_micro_g,
+        lower_time: lower(d.declared_s), lower_mass: lower(d.declared_micro_g) }
+    if a.model_s is .Some(x) {
+        if b.model_s is .Some(y) { out.model_s = .Some(y.to_i64()-x.to_i64()) }
+    }
+    if a.printer.is_empty() || a.printer != b.printer || a.path_basis != b.path_basis { return out }
+    if a.motion_known && b.motion_known {
+        if a.feed_s is .Some(x) {
+            if b.feed_s is .Some(y) { out.feed_s = .Some(y-x) }
+        }
+    }
+    if a.part.count + a.support.count > 0 && b.part.count + b.support.count > 0 {
+        out.part_paths = .Some(b.part.count.to_i64()-a.part.count.to_i64())
+        out.support_paths = .Some(b.support.count.to_i64()-a.support.count.to_i64())
+    }
+    out
+}
+
+pub fn insights(report: Report, a: PhaseMarks, b: PhaseMarks) -> Insights {
+    let summary = Insights {}
+    if !report.jobs.is_empty() { summary.jobs.push(insight_job(report.jobs[0],a)) }
+    if report.jobs.len() == 2 {
+        summary.jobs.push(insight_job(report.jobs[1],b))
+        if report.comparison is .Some(d) {
+            summary.comparison = .Some(insight_delta(summary.jobs[0],summary.jobs[1],d))
+        }
+    }
+    summary
+}

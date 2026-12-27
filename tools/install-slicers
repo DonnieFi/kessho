@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -IB
 """Local installation for Studio. No system changes or vendored profiles."""
 import argparse
+from base64 import b64decode, b64encode
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -49,7 +50,7 @@ def orca_profiles(cache, download):
     return base
 
 
-def stock(profiles, printer):
+def stock(profiles, printer, originals):
     model, vendor, *_ = PRINTERS[printer]
     pins = {}
 
@@ -58,6 +59,10 @@ def stock(profiles, printer):
         require(path.is_relative_to(profiles) and path.suffix == ".json", "Invalid stock profile.")
         data = read_file(path, MIB)
         pins[relative] = hashlib.sha256(data).hexdigest()
+        # Preserve native leaves, parents and includes exactly, including
+        # unrecognized fields. Index files only register paths.
+        if "/" in relative:
+            originals[relative] = b64encode(data).decode("ascii")
         return json.loads(data)
 
     index = load(vendor + ".json")
@@ -118,9 +123,13 @@ def install(cache, download):
                 code, printer = target.split("-")
                 if code != engine:
                     continue
-                data = stock(profiles, printer)
+                originals = {}
+                data = stock(profiles, printer, originals)
                 require(hashlib.sha256(data).hexdigest() == pin, "Unexpected resolved profile for " + target)
                 (staged / (target + ".json")).write_bytes(data)
+                native = encode(originals)
+                require(len(native) <= 2*MIB, "Native profile archive too large.")
+                (staged / (target + ".native")).write_bytes(native)
         staged.rename(INSTALL)
 
 
@@ -134,6 +143,14 @@ def verify():
     for target, digest in PRESETS.items():
         data = read_file(INSTALL / (target + ".json"), MIB)
         require(hashlib.sha256(data).hexdigest() == digest, "Wrong profile for " + target)
+        path = INSTALL / (target + ".native")
+        if path.exists() or path.is_symlink():
+            archive = json.loads(read_file(path, 2*MIB))
+            sources = json.loads(data)["sources"]
+            require(set(archive) == {key for key in sources if "/" in key}, "Incomplete native archive.")
+            for key, encoded in archive.items():
+                require(hashlib.sha256(b64decode(encoded, validate=True)).hexdigest() == sources[key],
+                        "Unexpected native profile bytes.")
         print("Verified", target)
 
 

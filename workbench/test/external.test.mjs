@@ -1,4 +1,6 @@
 import {test} from 'node:test'
+import {execFileSync} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
 import assert from 'node:assert/strict'
 import {mkdtemp,readFile,rm,stat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -44,12 +46,20 @@ test('external slicing is opt-in and requires a supported combination and exact 
 })
 
 const real={skip:process.env.KESSHO_TEST_SLICERS==='1'?false:'set KESSHO_TEST_SLICERS=1 with installed engines',timeout:240000}
+test('pinned Bambu layer height follows command line, loaded settings, then 3MF',real,()=>{
+  const file=fileURLToPath(new URL('./preset-precedence.py',import.meta.url))
+  const result=execFileSync('/usr/bin/python3',['-IB',file],{input:source,timeout:240000})
+  assert.deepEqual(JSON.parse(result),[{winner:'cli',layer:'0.25'},
+    {winner:'loaded',layer:'0.2'},{winner:'3mf',layer:'0.15'}])
+})
+
 for (const printer of ['cc2','p1s']) {
   test('real '+printer+' pair verifies a shared pose and saves only accepted artifacts',real,async t=>{
     await checkInstallation()
     const dir=await mkdtemp(join(tmpdir(),'kessho-real-'))
     t.after(()=>rm(dir,{recursive:true,force:true}))
-    const {actions,evidence,companion}=desktop({slicers:true},dir)
+    const {actions,evidence,linkedEvidence,companion,dispose}=desktop({slicers:true},dir)
+    t.after(dispose)
     const pose=materialize(input).manifest
     const pair=targets.filter(t=>t.printer===printer)
     const sides=[]
@@ -63,7 +73,22 @@ for (const printer of ['cc2','p1s']) {
     const {token,json}=await viewer.analyze({inputs:sides.map(s=>s.bytes),
       profiles:pair.map(({slicer,printer})=>({slicer,printer}))})
     const {jobs,comparison}=JSON.parse(json)
-    const items=evidence(links,hashes,jobs)
+    const {items,adapterComparison:review}=linkedEvidence(links,hashes,jobs,Buffer.from(json))
+    assert.deepEqual(review.scope,{source:true,printer:true,pose:true,requested:true})
+    assert.ok(review.sides.every(s=>s.profile==='verified'))
+    assert.equal(review.counts.overlays.equal,6)
+    for (const group of ['machine','process','filament']) {
+      const stock=review.counts.defaults[group]
+      assert.ok(stock.changed+stock.onlyA+stock.onlyB>0)
+      assert.ok(review.counts.sent[group].equal>0)
+    }
+    assert.ok(review.counts.effective.changed>0)
+    assert.doesNotMatch(JSON.stringify(review),/post_process|gcode|machine_name|\.json/)
+    const reversed=linkedEvidence(links.toReversed(),hashes.toReversed(),jobs.toReversed()).adapterComparison
+    assert.equal(reversed.counts.effective.onlyA,review.counts.effective.onlyB)
+    assert.equal(reversed.counts.effective.changed,review.counts.effective.changed)
+    const mixed=linkedEvidence([null,links[1]],hashes,jobs)
+    assert.equal(mixed.adapterComparison,undefined)
     const docs=jobs.map((job,i)=>project(job,{bytes:Buffer.from(sides[i].bytes,'base64')}))
     const levels=commonHeights(docs)
     assert.equal(levels.length,10)
@@ -115,9 +140,10 @@ for (const printer of ['cc2','p1s']) {
     if (printer==='p1s') for (const key of ['changes','advance_nm','estimated_g','priced'])
       assert.equal(comparison[key],null)
     const receipt=await viewer.save(token)
-    const file=await companion(receipt,items)
+    const file=await companion(receipt,items,review)
     const summary=JSON.parse(await readFile(join(dir,file)))
     assert.deepEqual(summary.items,items)
+    assert.deepEqual(summary.adapterComparison,review)
     assert.equal(summary.receiptSha256,digest(Buffer.from(json)))
     assert.equal(digest(source),input.sourceSha256)
   })
@@ -211,5 +237,145 @@ test('real Studio matrix keeps the first and last exports tied to one pose',real
   await click('Show last run')
   assert.equal(await ready.innerText(),'1 of 1 ready')
   assert.deepEqual(again.denied,[])
+  assert.deepEqual(errors,[])
+})
+
+test('preset history, both printer directions and archived native inputs survive a real Studio restart',real,async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'kessho-preset-browser-'))
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  const errors=[]
+  let page
+  async function start() {
+    const app=await openWindow({directory,headless:true,studio:{slicers:true},viewport:{width:1080,height:720}})
+    t.after(()=>app.browser.close())
+    page=app.page
+    page.setDefaultTimeout(15000)
+    page.on('pageerror',e=>errors.push(e.message))
+    return app
+  }
+  const first=await start()
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  const field=name=>page.getByLabel(name,{exact:true})
+  const snapshot=()=>page.evaluate(()=>window.kesshoAgent.snapshot())
+  const close=()=>page.keyboard.press('Escape')
+  const ready=()=>page.locator('body:not(.building) .poseBar').waitFor()
+  const assertFit=async()=>assert.ok(await page.locator('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth&&d.scrollHeight<=d.clientHeight))
+  const take=async()=>{
+    await click('Preset history')
+    await click('Take snapshot')
+    await field('Selected preset').waitFor()
+    await page.getByText(/unknown fields differ/).waitFor()
+    await assertFit()
+  }
+  const confirm=async()=>{
+    await click('Confirm transfer')
+    await ready()
+  }
+  await page.locator('#stl').setInputFiles({name:'Box.stl',mimeType:'model/stl',buffer:source})
+  await click('Slice plate')
+  await page.getByRole('button',{name:'Save G-code',exact:true}).waitFor({timeout:90000})
+  await click('Prepare')
+  const original=await snapshot()
+  assert.equal(original.target,'elegoo-cc2')
+  assert.ok(original.slice)
+  await take()
+  await page.getByText('Verified slicer inputs and resolved settings').waitFor()
+  await close()
+  await field('Layer height').selectOption('0.15')
+  await field('Infill').selectOption('30')
+  await field('Supports').selectOption('true')
+  await take()
+  await page.getByText('Requested overlay · no slice attached').waitFor()
+  assert.equal(await field('Selected preset').locator('option').count(),2)
+  assert.match(await page.locator('.presetDiff table').first().innerText(),/0\.20 mm.*0\.15 mm/)
+  await field('Selected preset').selectOption({index:1})
+  await click('Revert to preset')
+  const edited=await snapshot()
+  await click('Cancel')
+  assert.deepEqual(await snapshot(),edited)
+  await click('Preset history')
+  await field('Selected preset').selectOption({index:1})
+  await click('Revert to preset')
+  await click('Confirm revert')
+  await ready()
+  const reverted=await snapshot()
+  assert.deepEqual(reverted.plan,original.plan)
+  assert.equal(reverted.slice,null,'same plan in a new revision must not revive a prior match')
+  await click('Undo')
+  assert.deepEqual((await snapshot()).plan,edited.plan)
+  await field('Printer').selectOption('p1s')
+  await assertFit()
+  assert.equal(await field('Printer').inputValue(),'cc2')
+  const tentative=await snapshot()
+  await field('Transfer Layer height').check()
+  await click('Cancel')
+  assert.deepEqual(await snapshot(),tentative)
+  assert.equal(await field('Printer').inputValue(),'cc2')
+  await field('Printer').selectOption('p1s')
+  assert.ok(!await field('Transfer Layer height').isChecked())
+  await close()
+  assert.deepEqual(await snapshot(),tentative)
+  await field('Printer').selectOption('p1s')
+  await field('Transfer Layer height').check()
+  await confirm()
+  const p1s=await snapshot()
+  assert.equal(p1s.target,'bambu-p1s')
+  assert.deepEqual(p1s.plan,{...initialPlan(),layer:.15})
+  await field('Infill').selectOption('20')
+  await field('Printer').selectOption('cc2')
+  await field('Transfer Infill').check()
+  await confirm()
+  const cc2=await snapshot()
+  assert.equal(cc2.target,'elegoo-cc2')
+  assert.deepEqual(cc2.plan,{...initialPlan(),layer:.15,infill:20,support:true})
+  assert.equal(cc2.slice,null)
+  assert.equal(await page.locator('.pastSlice').count(),1)
+
+  // Archive arbitrary content with a private name. No input or filename is
+  // handed to a slicer or into the visible history.
+  const name='private-machine'
+  const json=[{type:'machine',name,printer_model:targets[0].printerName,nozzle_diameter:['0.4']},
+    {type:'process',name,compatible_printers:[name],layer_height:'0.25',enable_support:'0',
+      sparse_infill_density:'10%',post_process:['private-script'],'private-key':'private-value'},
+    {type:'filament',name,compatible_printers:[name],filament_type:['PLA'],filament_diameter:['1.75']}]
+  await click('Preset history')
+  await page.locator('dialog input[type=file]').setInputFiles(json.map((obj,i)=>
+    ({name:'private-'+i+'.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(obj))})))
+  await page.getByText(/Archive only/).waitFor()
+  assert.doesNotMatch(await page.locator('dialog').innerText(),/private-/)
+  assert.deepEqual(await snapshot(),cc2)
+  await click('Restore private archive')
+  await click('Confirm archive restore')
+  await page.getByText(/Archive only/).waitFor()
+  assert.deepEqual(await snapshot(),cc2)
+  const size=await field('Selected preset').locator('option').count()
+  await click('Export preferences')
+  await click('Save reviewed preferences')
+  await page.getByRole('heading',{name:'Preferences saved'}).waitFor()
+  const exported=await page.locator('dialog > b').innerText()
+  assert.deepEqual(JSON.parse(await readFile(join(directory,exported))),
+    {schema:'kessho.preferences/1',target:cc2.target,version:targets[0].version,settings:{layer:.25,infill:10,support:false}})
+  await close()
+  await click('Local projects')
+  await click('Save project')
+  await ready()
+  await first.browser.close()
+  assert.deepEqual(first.denied,[])
+
+  const second=await start()
+  await click('Local projects')
+  await page.locator('.revisionRow').click()
+  await ready()
+  assert.equal((await snapshot()).slice,null)
+  assert.deepEqual((await snapshot()).plan,cc2.plan)
+  await click('Preset history')
+  assert.equal(await field('Selected preset').locator('option').count(),size)
+  assert.doesNotMatch(await page.locator('dialog').innerText(),/private-/)
+  await close()
+  await page.locator('.pastSlice').click()
+  assert.deepEqual((await snapshot()).slice,original.slice)
+  await take()
+  await page.getByText('Verified slicer inputs and resolved settings').waitFor()
+  assert.deepEqual(second.denied,[])
   assert.deepEqual(errors,[])
 })

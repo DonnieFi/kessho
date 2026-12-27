@@ -24,7 +24,8 @@ export function compareAnswer(pair) {
   const scope=changed.length?'Also changed · '+changed.join(', ')+'.':'Native profile defaults can differ.'
   const partial=[a,b].some(x=>x.slice.status==='partial')?' Partial analysis.':''
   return [detail(a,0),detail(b,1),time+'. '+material[0].toUpperCase()+material.slice(1)+'.',
-    'Slicer estimates only. '+scope+partial].join('\n')
+    'Slicer estimates only. '+scope+partial,
+    ...new Set(pair.preferences?['time','mass'].map(key=>pair.preferences[key].reason):[])].join('\n')
 }
 
 export function mountChat(api, capabilities) {
@@ -91,7 +92,7 @@ export function mountChat(api, capabilities) {
     const ready=!!api.current()
     send.disabled=edit.disabled=thinking||!ready||api.busy()
     importChange.disabled=!ready||api.busy()
-    edit.placeholder=ready?'Ask about this model…':'Open an STL to begin'
+    edit.placeholder=ready?'Ask about this model…':'Open a model to begin'
     modeText.textContent=thinking?'First reply can take 30 s':mode.value==='ai'?'On this computer':'No model calls'
     const f=api.current()?.facts
     const choices=!ready?[]:api.current().comparison?['Compare both slices','What’s the size?','Lay it flat']:f.slice?['How many layers?','What’s the size?','Lay it flat']:
@@ -113,7 +114,7 @@ export function mountChat(api, capabilities) {
   }
   function show(action,via='Kessho',undo=false) {
     const c=api.current()
-    if (!c) throw Error('Open an STL first.')
+    if (!c) throw Error('Open a model first.')
     if (api.busy()) throw Error('The plate is busy. Try again after processing finishes.')
     let result
     if (undo) {

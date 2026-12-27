@@ -30,7 +30,7 @@ build/kessho --help
 
 The installer checks the pinned Blood 0.0.23 release manifest and archive before extraction. It will not replace an existing installation. For later shells repeat just the PATH export. If your compiler is versioned, set `BLOOD_CC` to its absolute path, for example `export BLOOD_CC=/usr/bin/clang-19`. The [compiler notes](preflight.md) describe the Linux target.
 
-`tools/check` runs the native build, seeded properties, finite-state checks, hostile-input checks and five [Anomaly Tear](https://www.npmjs.com/package/@anomaly/tear) properties. Run it on every PR. To repeat just the properties after a build, use `node --test tests/*.tear.test.mjs`. These tests need no browser. See [generated invariants](verification.md#generated-invariants).
+`tools/check` runs the native build, seeded properties, finite-state checks, hostile-input checks and the [Anomaly Tear](https://www.npmjs.com/package/@anomaly/tear) properties listed in [generated invariants](verification.md#generated-invariants). Run it on every PR. To repeat just the properties after a build, use `node --test tests/*.tear.test.mjs`. These tests need no browser.
 
 For one synthetic example run `build/kessho --text engine/testdata/worked.txt`. It intentionally returns exit code **1** for partial evidence. See [CLI exit semantics](../engine/README.md).
 
@@ -42,7 +42,7 @@ tools/check-workbench
 node workbench/host.mjs --studio
 ```
 
-Close the window to quit. Open a single STL or import plain G-code. For inspection without preparation, omit `--studio`. The viewer uses a local Chrome window, not a web server. Use `--output /absolute/path/to/a/private/directory` to change the default export folder from `~/Downloads/Kessho`.
+Close the window to quit. Open a single [STL, 3MF or STEP model](model-import.md) or import plain G-code. 3MF and STEP need Python, bubblewrap and prlimit. For STEP, run `tools/install-step` once. For inspection without preparation, omit `--studio`. The viewer uses a local Chrome window, not a web server. Use `--output /absolute/path/to/a/private/directory` to change the default export folder from `~/Downloads/Kessho`.
 
 ## Install the CC2 and P1S slicers
 

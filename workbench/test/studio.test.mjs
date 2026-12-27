@@ -184,7 +184,7 @@ test('desktop proposal lifecycle: preview, explicit apply, undo, invalidation an
     await input.fill(query)
     await input.press('Enter')
   }
-  await btn('Open STL').waitFor()
+  await btn('Open model').waitFor()
   assert.equal(await get(),null)
   await btn('Try Vortex 42').click()
   await page.locator('.plate-view[data-ready=true]').waitFor()

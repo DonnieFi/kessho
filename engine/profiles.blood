@@ -6,6 +6,7 @@ pub struct ImportChoice {
     pub slicer: str = "auto",
     pub printer: str = "auto",
     pub process_details: bool = false,
+    pub colour_details: bool = false,
 }
 
 pub fn known_slicer(v: str) -> bool {

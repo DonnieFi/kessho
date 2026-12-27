@@ -6,6 +6,18 @@
 .claude/
 *.db
 .beads-credential-key
+
+# Local Studio records, signing keys and exported reports
+.kessho-projects/
+.kessho-project-key
+.kessho-workshop/
+.kessho-workshop-key
+.kessho-recall/
+.kessho-backup.json
+kessho-*.json
+kessho-reader.html
+*.wasm
+
 .venv/
 __pycache__/
 *.pyc

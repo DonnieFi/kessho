@@ -1,0 +1,308 @@
+#!/usr/bin/env -S python3 -IB
+"""Install or check a private offline Kessho desktop. No dependency downloads."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = (ROOT / "engine/package.blood").is_file()
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(1, str(ROOT / "workbench"))
+from desktop_install import BACKUP, copy_libraries, install, lock, maintain, verify_release, vendor_files, verify_vendor
+
+INTER_NOTICE = "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57"
+INTER = "7607354f1c7c3affaa83d5efbc70b35528d5f4a9d2976f5537c21a5ffc9caa90"
+BROWSER_HELP = ("Use sandboxed Chrome or set KESSHO_CHROMIUM_EXECUTABLE to the absolute "
+                "path of a trusted Chromium binary. The native reader works independently.")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def command(args, *, timeout=10, **opts):
+    return subprocess.run(args, capture_output=True, text=True, errors="replace",
+                          timeout=timeout, check=True, **opts).stdout.strip()
+
+
+def version(args, pattern, minimum, remedy):
+    try:
+        line = command(args).splitlines()[0]
+        match = re.search(pattern, line)
+        require(match and tuple(map(int, match.groups())) >= minimum, remedy)
+        return line
+    except (OSError, IndexError, subprocess.SubprocessError) as exc:
+        raise ValueError(remedy) from exc
+
+
+def digest(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= limit,
+                "Expected a regular file within its size limit.")
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def machine():
+    os_name, _, _, _, arch = os.uname()
+    require((os_name, arch) == ("Linux", "x86_64"), "Use a Linux x86-64-v3 machine.")
+    try:
+        cpuinfo = Path("/proc/cpuinfo").read_text()
+        libc = os.confstr("CS_GNU_LIBC_VERSION") or ""
+    except (OSError, ValueError) as exc:
+        raise ValueError("Use glibc Linux with a readable /proc/cpuinfo to check x86-64-v3.") from exc
+    flags = [set(line.split(":", 1)[1].split()) for line in cpuinfo.splitlines()
+             if line.startswith("flags") and ":" in line]
+    needed = set("cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx avx2 bmi1 bmi2 f16c fma movbe xsave".split())
+    require(flags and all(needed <= cpu and cpu.intersection({"abm", "lzcnt"}) for cpu in flags),
+            "Linux must expose x86-64-v3 features on all CPUs. Check your machine or guest CPU settings.")
+    match = re.fullmatch(r"glibc (\d+)\.(\d+)", libc)
+    require(match and tuple(map(int, match.groups())) >= (2, 27),
+            "Use glibc 2.27 or newer for Blood, then build on the target system.")
+    print("Ready · Linux x86-64-v3 ·", libc)
+
+
+def compiler():
+    clang = version([os.environ["BLOOD_CC"], "--version"], r"clang version (\d+)", (16,),
+                    "Install Clang 16+ and C development files. Set BLOOD_CC to your Clang executable.")
+    remedy = "Use tools/install-blood and add the pinned Blood 0.0.23 directory to PATH."
+    blood = version(["blood", "version"], r"^blood (\d+)\.(\d+)\.(\d+) \(", (0, 0, 23), remedy)
+    require(blood.startswith("blood 0.0.23 ("), remedy)
+    print("Build ·", clang, "·", blood)
+
+
+def assets(root):
+    try:
+        require(digest(root / ".local/render/inter.woff2", 1024**2) == INTER, "Wrong Inter digest.")
+        require(digest(root / ".local/render/inter-OFL.txt", 64 * 1024) == INTER_NOTICE,
+                "Inter notice missing or changed.")
+        workbench = root / "workbench"
+        packages = json.loads((workbench / "package-lock.json").read_text())["packages"]
+        for name in ("playwright", "playwright-core", "three"):
+            folder = "node_modules/" + name
+            actual = json.loads((workbench / folder / "package.json").read_text())
+            require(actual["version"] == packages[folder]["version"], "Wrong package version.")
+        if SOURCE and root == ROOT:
+            verify_vendor({str(name): digest(root / name, 32 * 1024**2) for name in vendor_files(root)})
+        print("Ready · pinned Inter, Playwright and Three.js")
+    except (OSError, KeyError, ValueError) as exc:
+        raise ValueError("Viewer files missing or mismatched. Run tools/install-workbench in the source checkout.") from exc
+
+
+def reader(root):
+    try:
+        require("usage: kessho" in command([root / "build/kessho", "--help"]), "Unexpected reader.")
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise ValueError("Native reader unavailable. Run tools/check or rebuild the desktop on this CPU and libc.") from exc
+    print("Ready · native reader", digest(root / "build/kessho", 32 * 1024**2))
+
+
+def browser():
+    executable = os.environ.get("KESSHO_CHROMIUM_EXECUTABLE")
+    if not executable and Path("/usr/lib/chromium/chromium").is_file():
+        executable = os.environ["KESSHO_CHROMIUM_EXECUTABLE"] = "/usr/lib/chromium/chromium"
+    if executable:
+        require(Path(executable).is_absolute() and os.access(executable, os.X_OK), BROWSER_HELP)
+    print("Ready ·", version(["node", "--version"], r"^v(\d+)\.(\d+)\.", (24, 4),
+                             "Install Node.js 24.4+ on PATH. The native reader works independently."))
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        print("Note · A visible browser window needs a graphical session. The probe runs headless.")
+
+
+def extras():
+    try:
+        with tempfile.TemporaryFile() as file:
+            command(["/usr/bin/flock", "--exclusive", "--nonblock", str(file.fileno())],
+                    pass_fds=(file.fileno(),))
+        print("Ready · project locking with /usr/bin/flock")
+    except (OSError, subprocess.SubprocessError):
+        print("Warning · For project saves install util-linux with /usr/bin/flock and use a writable local filesystem.")
+    try:
+        fonts = command(["fc-list", "--format", "%{family}\n"])
+        if "DejaVu Sans Mono" in fonts and "Noto Sans CJK JP" in fonts:
+            print("Ready · DejaVu Sans Mono and Noto Sans CJK JP")
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    print("Note · Install fontconfig, DejaVu Sans Mono and Noto Sans CJK JP for source text and Japanese labels.")
+
+
+def isolated_libraries(code, mounts=()):
+    # A benign interpreter runs inside the adapter mounts. No vendor slicer
+    # is executed and the optional STEP module never runs in the launcher.
+    from slicers import sandbox
+    with tempfile.TemporaryDirectory() as output:
+        command(["/usr/bin/prlimit", "--cpu=10", "--as=1610612736", "--",
+                 *sandbox(Path("/usr/bin/python3").resolve(), Path(output)), *mounts,
+                 "--", "/slicer.AppImage", "-IBS", "-c", code], env={}, timeout=15)
+
+
+def designs(folder):
+    try:
+        isolated_libraries("import sys, zipfile, xml.etree.ElementTree; assert sys.version_info >= (3, 11)")
+        print("Ready · isolated Python for 3MF import")
+    except (OSError, ImportError, subprocess.SubprocessError):
+        print("Warning · Model import needs /usr/bin/python3 3.11+, Bubblewrap, user namespaces and prlimit. "
+              "Use STL or G-code until isolation works.")
+        return False
+    if not folder:
+        print("Optional · STEP disabled. Use tools/install-step and configure --step with that directory.")
+        return False
+    try:
+        require(folder.is_absolute() and folder == folder.resolve(strict=True), "Expected a real STEP directory.")
+        for item in ("OCP", "cadquery_ocp_novtk-8.0.1.2.0.dist-info", "cadquery_ocp_proxy-8.0.1.2.0.dist-info"):
+            require(stat.S_ISDIR((folder / item).lstat().st_mode), "Missing STEP wheel.")
+        isolated_libraries("import sys; sys.path.insert(0, '/step'); import OCP; "
+                           "from OCP.STEPCAFControl import STEPCAFControl_Reader; assert OCP.__version__ == '8.0.1.2'",
+                           ["--ro-bind", folder, "/step"])
+        print("Ready · isolated STEP reader OCP 8.0.1.2")
+        return True
+    except (ValueError, OSError, subprocess.SubprocessError):
+        print("Warning · STEP reader unavailable. Check tools/install-step with /usr/bin/python3 3.11–3.14. "
+              "Use STL or 3MF in the meantime.")
+        return False
+
+
+def slicers(folder):
+    if folder is None:
+        print("Optional · CC2/P1S disabled. Import existing G-code or configure --slicers with a separate installation.")
+        return False
+    try:
+        from slicers import IMAGES, MIB, PRESETS
+        require(folder.is_absolute() and folder == folder.resolve(strict=True), "Expected a real slicer directory.")
+        version(["/usr/bin/python3", "--version"], r"Python (\d+)\.(\d+)", (3, 11), "Install Python 3.11+.")
+        for name, (_, _, expected) in IMAGES.items():
+            require(digest(folder / (name + ".AppImage"), 256 * MIB) == expected, "Unexpected engine.")
+        for name, expected in PRESETS.items():
+            require(digest(folder / (name + ".json"), MIB) == expected, "Unexpected preset.")
+    except (OSError, ValueError, ImportError):
+        print("Warning · CC2/P1S unavailable. Check /usr/bin/python3 3.11+ and run tools/install-slicers --check. "
+              "Install the pinned engines separately or import G-code.")
+        return False
+    # Chromium can render without the two host libraries Elegoo needs.
+    try:
+        isolated_libraries("import ctypes; ctypes.CDLL('libOpenGL.so.0'); ctypes.CDLL('libGLU.so.1')")
+    except (OSError, subprocess.SubprocessError) as error:
+        if any(lib in str(getattr(error, "stderr", "")) for lib in ("libOpenGL.so.0", "libGLU.so.1")):
+            print("Warning · ElegooSlicer needs libOpenGL.so.0 and libGLU.so.1. On Debian install libopengl0 "
+                  "and libglu1-mesa. Until then use offline import.")
+            return False
+        print("Warning · CC2/P1S isolation unavailable. Check Bubblewrap, /usr/bin/prlimit and user namespaces. "
+              "Use offline import until the sandbox works.")
+        return False
+    print("Ready · CC2/P1S engine and preset hashes · isolated Bubblewrap probe")
+    return True
+
+
+def window(root, probe, directory, options, lock_fd):
+    command = ["node", root / "workbench/desktop.mjs", "probe" if probe else "launch", directory, *options]
+    if not probe:
+        # Node owns the directory lock for the entire life of the window.
+        # There is no wrapper PID that can exit and release it prematurely.
+        os.set_inheritable(lock_fd, True)
+        os.execvp("node", command)
+    result = subprocess.run(command, timeout=55, pass_fds=() if lock_fd is None else (lock_fd,))
+    require(result.returncode == 0, BROWSER_HELP)
+
+
+def runtime(root, args, launch=False, lock_fd=None):
+    if launch:
+        output = args.output.resolve()
+        require(output == args.output, "Use an absolute output directory without symbolic links or parent traversal.")
+        require(not output.is_relative_to(root.parent), "Keep the project library and exports outside the program directory.")
+        require(not os.path.lexists(output / BACKUP), "Restore this backup into a new directory before opening it.")
+    reader(root)
+    assets(root)
+    browser()
+    extras()
+    flags = ["--no-webgl"] if args.no_webgl else []
+    if args.inspector:
+        flags.append("--inspector")
+    else:
+        if SOURCE and root == ROOT:
+            step, engines = args.step, args.slicers
+        else:
+            folder = root / ".local/slicers"
+            engines = folder.readlink() if folder.is_symlink() else None
+            selection = root / ".local/step.json"
+            step = Path(json.loads(selection.read_text())) if selection.is_file() else None
+        if designs(step):
+            flags.extend(["--step", step])
+        if slicers(engines):
+            flags.append("--slicers")
+    if launch:
+        window(root, False, output, flags, lock_fd)
+    else:
+        with tempfile.TemporaryDirectory() as staging:
+            window(root, True, staging, flags, lock_fd)
+
+
+def main():
+    require(os.geteuid() != 0, "Run as a regular user in a private directory.")
+    require(sys.version_info >= (3, 11), "Use Python 3.11 or newer.")
+    sys.stdout.reconfigure(line_buffering=True)
+    os.umask(0o077)
+    os.environ.update(BLOOD_OFFLINE="1", BLOOD_TOOLCHAIN_AUTO="0", PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1")
+    os.environ.setdefault("BLOOD_CC", "clang")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    if SOURCE:
+        parser.add_argument("action", choices=("doctor", "install", "upgrade", "rollback", "remove", "backup", "restore"))
+        parser.add_argument("prefix", nargs="?", type=Path, help="absolute private program, library or snapshot directory")
+        parser.add_argument("destination", nargs="?", type=Path, help="fresh directory for backup or restore")
+        parser.add_argument("--slicers", type=Path, help="absolute directory of separately installed engines")
+        parser.add_argument("--step", type=Path, help="absolute directory of a trusted tools/install-step installation")
+    else:
+        parser.add_argument("action", nargs="?", choices=("launch", "doctor"), default="launch")
+        parser.add_argument("--output", type=Path, default=Path.home() / "Downloads/Kessho")
+        parser.add_argument("--inspector", action="store_true", help="launch the G-code inspector only")
+    parser.add_argument("--no-webgl", action="store_true", help="use the keyboard path list")
+    parser.set_defaults(inspector=False, slicers=None)
+    args = parser.parse_args()
+    if SOURCE:
+        if args.action in ("backup", "restore"):
+            if not args.prefix or not args.destination or args.slicers or args.step or args.no_webgl:
+                parser.error("Use tools/desktop backup|restore SOURCE NEW_DIRECTORY")
+            copy_libraries(args.prefix, args.destination, args.action == "restore")
+            return
+        if args.destination:
+            parser.error("Only backup and restore take a second path.")
+        if (args.action == "doctor") != (args.prefix is None):
+            parser.error("Only doctor takes no prefix.")
+        if args.action in ("remove", "rollback"):
+            require(not (args.slicers or args.step), "Optional installations belong to a release.")
+            maintain(args.prefix, args.action)
+            return
+        machine()
+        compiler()
+        if args.action == "doctor":
+            runtime(ROOT, args)
+        else:
+            assets(ROOT)
+            install(ROOT, args.prefix, args.slicers, args.step, args.action == "upgrade",
+                    lambda root: runtime(root, args))
+    else:
+        with lock(ROOT.parent, fcntl.LOCK_SH) as lock_fd:
+            require(os.readlink(ROOT.parent / "current") == ROOT.name,
+                    "Release changed. Open the current desktop launcher again.")
+            verify_release(ROOT)
+            machine()
+            runtime(ROOT, args, args.action == "launch", lock_fd)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit("Desktop · " + str(error))
+    except KeyboardInterrupt:
+        sys.exit(130)

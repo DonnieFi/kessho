@@ -1,0 +1,37 @@
+.observationStack,.observationPanel,.observationItem,.photoPreview,.observationDetail {
+  display:grid;min-width:0;gap:10px;overflow-wrap:anywhere}
+.observationPanel,.observationItem {
+  padding:13px;border-radius:9px;border:1px solid var(--line);background:#10161c}
+.observationItem {background:#18212a;gap:7px}
+.observationDetail {gap:2px}
+.observationPair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.projectShelf .observationSection {padding:12px;background:#181f27;border:1px solid var(--line)}
+.projectShelf .observationSection summary {font-size:13px;cursor:pointer}
+.observationStack span.hint,.observationPanel span.hint {margin:0}
+.observationStack .hint,.observationStack label,.observationPanel label {font-size:13px}
+.observationStack label {color:var(--label);margin:0}
+.observationStack input,.observationStack select {color:var(--ink);padding:9px}
+.observationStack input[type=datetime-local] {background:#11151b;border:1px solid var(--line);color-scheme:dark;width:100%}
+.observationStack input[type=file] {display:block;max-width:100%;width:100%;padding:8px 0;overflow:hidden}
+.observationStack .observationCheck,.observationPanel .observationCheck {display:flex;align-items:center;gap:8px;color:var(--ink)}
+.observationCheck input {flex:none;width:16px;height:16px;margin:0}
+.observationStack button,.observationPanel button {min-height:36px;height:auto;padding:8px;font-size:13px;white-space:normal}
+.observationStack code,.observationPanel code {white-space:normal}
+.observationStack :disabled {opacity:.52}
+.observationStack :is(.caution,.photoPreview,.observationStack):empty {display:none}
+.observationStack :focus-visible,.observationPanel summary:focus-visible {outline:2px solid var(--amber);outline-offset:2px}
+.photoPreview canvas {max-width:100%;height:auto}
+@media(max-width:610px) {
+  dialog:has(.observationStack) {padding:14px}
+  .observationPair {grid-template-columns:1fr}
+  .observationPanel,.observationItem,.projectShelf .observationSection {padding:10px}
+  .projectShelf:has(.observationStack) .attemptFields {grid-template-columns:1fr}
+}
+
+.replayControls {display:flex;flex-wrap:wrap;gap:6px}
+.observationStack .plannedPath {width:100%;height:auto;display:block;background:#0b1016;border-radius:8px}
+.observationStack .replayLink:not([hidden]) {display:flex;align-items:center;gap:8px}
+.observationStack .replayLink input {flex:none;width:18px;height:18px}
+.observationStack textarea {width:100%;max-width:100%;font:inherit;background:#10161c;color:inherit;border:1px solid var(--line);border-radius:6px;resize:vertical;padding:10px}
+.observationStack select {max-width:100%;text-overflow:ellipsis}
+.observationStack .primary {white-space:normal;min-height:38px;height:auto}

@@ -2,7 +2,7 @@ import { exportBytes, exportMiB } from './limits.js'
 import { $, el, box, span, text, mono, glyph, button, iconButton, notice, dialog, letter, tool } from './dom.js'
 import { address, choose, current, home, layer, project, seek, valid, visibleLayer } from './projection.js'
 import { trail, reveal, clock } from './motion.js'
-import { profileFields, unpack, reasons, importReason, openExamples } from './imports.js'
+import { adapterTable, profileFields, unpack, reasons, importReason, openExamples } from './imports.js'
 import { rail, select, inspector, source, events, warnings, ledger, info } from './panels.js'
 import { mountScene, mountOutline } from './scene.js'
 import { timeline, moveCursor } from './timeline.js'
@@ -30,7 +30,7 @@ const s = {
 const doc = () => s.docs[s.active]
 const stage = $('#stage')
 const input = $('#import')
-let side, timer, views = [], studio
+let side, timer, views = [], studio, workshop, previousWorkspace, previousNav
 
 function open(i) {
   if (s.busy || studio?.busy()) return
@@ -239,6 +239,7 @@ function settings() {
   dialog('Analysis settings',
     profiles.map(f => f.node),
     box('hint', 'Import only · no slicing. A profile cannot override contradictory evidence. Choosing an undeclared printer is an assumption.'),
+    adapterTable(),
     el('label', {}, 'WIPE_TOWER interpretation', tower),
     el('label', {}, 'Illustrative CAD/kg for T0 and T1 · optional', rate),
     box('hint', 'Applies to supported explicit advances only. Missing rates stay unknown. Other logical tools are not priced. Never a measured cost or whole-job quote.'),
@@ -286,7 +287,8 @@ async function analyze(items, tower = s.tower, rate = s.rate, active = s.active,
       }
     }
     for (const item of items) if (item.link) item.receiptSha256??=result.receiptSha256
-    Object.assign(s, { docs, token: result.token, inputs: items, report, tower, rate,
+    Object.assign(s, { docs, token: result.token, inputs: items, report, insights:result.insights, tower, rate,
+      adapterComparison:result.adapterComparison,
       mode, active: Math.min(active, docs.length - 1), paired: false, aligned: false })
     if (s.mode === 'compare') {
       if (docs.length === 2 && docs.every(valid)) resetModels(false)
@@ -305,8 +307,9 @@ async function analyze(items, tower = s.tower, rate = s.rate, active = s.active,
 
 async function importFiles(files, index) {
   if (s.busy || studio?.busy() || !files.length) return
-  if (studio && files.some(f=>/\.stl$/i.test(f.name))) {
-    if (files.length!==1) return notice('Open one STL at a time, or choose up to two G-code exports.')
+  if (s.mode==='workshop') return notice('Return to Prepare to import files.')
+  if (studio && files.some(f=>/\.(stl|3mf|step|stp)$/i.test(f.name))) {
+    if (files.length!==1) return notice('Open one model at a time, or choose up to two G-code exports.')
     return studio.openFile(files[0])
   }
   if (files.length > 2) return notice('Choose one or two plain G-code exports.')
@@ -316,6 +319,7 @@ async function importFiles(files, index) {
       name: f.name.replace(/\.(?:gcode|txt|gco)$/i, '').slice(0,64) || 'Export',
       bytes: new Uint8Array(await f.arrayBuffer())
     })))
+    if (s.mode==='workshop') return notice('Return to Prepare to import files.')
     if (index != null && batch.length === 1) {
       const items = s.inputs.slice()
       items[index] = batch[0]
@@ -378,24 +382,49 @@ function study(name) {
     box('study-menu', ...tabs), image)
 }
 
+function disabledScreens() {
+  if (s.mode==='prepare') return new Set(['Inspect','Compare'].filter(name=>studio.nav(name)))
+  return new Set(s.docs.length===2&&s.docs.every(valid)?[]:['Compare'])
+}
+
+function navigate(mode) {
+  if (mode===s.mode) return
+  if (mode==='workshop') {
+    previousWorkspace=s.mode
+    previousNav=disabledScreens()
+    stop()
+    s.mode=mode
+    return render()
+  }
+  if (s.mode==='workshop') {
+    // Re-enter through the original workspace. Prepare still checks its
+    // current model and slice, including around an unsliced edit.
+    s.mode=previousWorkspace
+    if (mode===s.mode) return render()
+  }
+  studio.go(mode)
+}
+
 function header() {
   const preparing = s.mode==='prepare'
   if (studio) {
     studio.sliceBtn.hidden=!preparing
-    $('#save').hidden=preparing
+    $('#save').hidden=preparing||s.mode==='workshop'
+    workshop.add.hidden=s.mode!=='workshop'
   }
   if (!preparing) $('#project').replaceChildren(glyph('cube'), text(s.docs.length === 2 ? 'Paired exports' :
     doc()?.sample ? 'Synthetic' : doc() ? doc().name : 'Import'), glyph('down', 14))
   $('#project').title=preparing?'Local projects':'Import one or two plain G-code exports'
   if (!preparing) $('#project').onclick = () => open()
   const screens = [['cube','Prepare'], ['layers','Inspect'], ['compare','Compare'], ['workshop','Workshop']]
+  const unavailable=s.mode==='workshop'?previousNav:disabledScreens()
   $('nav').replaceChildren(...screens.map(([icon,name]) => {
-    const prototype = name==='Workshop'||(!studio&&name==='Prepare')
-    const disabled = preparing?studio.nav(name):name === 'Compare' && (s.docs.length !== 2 || !s.docs.every(valid))
+    const prototype = !studio&&(name==='Workshop'||name==='Prepare')
+    const disabled = unavailable.has(name)
     return button(name, () => {
       if (studio?.busy()) return
       if (prototype) study(name)
-      else if (studio) studio.go(name.toLowerCase())
+      else if (studio) navigate(name.toLowerCase())
       else workspace(name.toLowerCase())
     }, { class: name.toLowerCase() === s.mode ? 'selected' : '', disabled,
       title: prototype ? name + ' · design prototype' : disabled ? name==='Inspect'?'Slice a model or open G-code':'Requires paired comparison' : name },
@@ -433,7 +462,7 @@ function help() {
 }
 
 window.addEventListener('keydown', e => {
-  if (s.mode==='prepare' || e.ctrlKey || e.metaKey || e.altKey || $('dialog').open || s.busy ||
+  if (s.mode==='prepare' || s.mode==='workshop' || e.ctrlKey || e.metaKey || e.altKey || $('dialog').open || s.busy ||
       ['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)) return
   if (e.key === '?') return help()
   if (!valid(doc())) return
@@ -533,10 +562,16 @@ function controls() {
 function render() {
   studio?.release()
   document.body.classList.toggle('preparing',s.mode==='prepare')
+  document.body.classList.toggle('workshopping',s.mode==='workshop')
+  for (const [selector,standard,label] of [['#stage','Geometry','Build volume'],
+    ['#rail','Scenarios and setup','Equipment'],['#transport','Layer timeline','Feed positions'],
+    ['#inspector','Evidence inspector','Printer record']])
+    $(selector).setAttribute('aria-label',s.mode==='workshop'?label:standard)
   views.forEach(v => v?.dispose())
   views = []
   stage.replaceChildren()
   if (s.mode==='prepare') { studio.mount();return }
+  if (s.mode==='workshop') {header();workshop.mount();return}
   const d = doc()
   if (!valid(d)) stage.append(blank(d))
   else {
@@ -589,9 +624,9 @@ function refresh(keepRange = false, local = false) {
     $('#rail').replaceChildren(...rail(s))
     const link=s.inputs[s.active]?.link
     if (link && studio && valid(d)) $('#rail').prepend(box('sliceActions',
-      button('Ask about this slice',()=>studio.askAbout(link),{class:'askSlice'},glyph('spark',15),'Ask'),
+      s.inputs[s.active].scenario?null:button('Ask about this slice',()=>studio.askAbout(link),{class:'askSlice'},glyph('spark',15),'Ask'),
       s.inputs[s.active].archived?span('muted','Archive · review only'):button('Save G-code',()=>studio.copyExport(),{disabled:!s.token},glyph('export',15),'Save G-code'),
-      s.inputs[s.active].projectSha256?button('Save 3MF',()=>studio.copyExport(true),{disabled:!s.token},
+      !s.inputs[s.active].archived&&s.inputs[s.active].projectSha256?button('Save 3MF',()=>studio.copyExport(true),{disabled:!s.token},
         glyph('export',15),'Save 3MF'):null))
   }
   const transport = $('#transport')
@@ -635,7 +670,10 @@ if (window.kesshoStudio) {
   const css=el('link',{rel:'stylesheet',href:'/studio.css'})
   const ready=new Promise((resolve,reject)=>{css.onload=resolve;css.onerror=reject})
   document.head.append(css)
-  const [{prepare}]=await Promise.all([import('./studio.js'),ready])
+  const [{prepare},{workshop:devices},{spoolTool},{machineTool},{mappingTool},{fleetTool}]=await Promise.all([
+    import('./studio.js'),import('./workshop.js'),import('./spools.js'),import('./machine-dialog.js'),
+    import('./mapping-dialog.js'),import('./fleet-dialog.js'),ready])
+  workshop=devices({active:()=>s.mode==='workshop',study,extensions:[spoolTool,machineTool,mappingTool,fleetTool]})
   document.body.classList.add('canPrepare')
   document.title='Kessho 結晶 · Prepare, slice and inspect'
   studio=prepare({state:s,analyze,render,open,workspace,study,stop,header})

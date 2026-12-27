@@ -1,0 +1,80 @@
+namespace kessho
+
+priv fn labelled(value: Option<ColourValue>) -> str {
+    if value is .Some(v) { return "${v.value} (L${v.line})" }
+    "unknown"
+}
+
+priv fn known_mm(n: Option<i64>) -> str {
+    if n is .Some(v) { return "${mm(v)} mm" }
+    "unknown"
+}
+
+priv fn role_terms(channel: ColourChannel, t: Tool, mut out: str) {
+    let gap = if t.debt_known { "" } else { " · supported terms only, totals unknown" }
+    out.push("  T${t.id} · material ${labelled(channel.material)} · colour ${labelled(channel.colour)} · recorded slot ${labelled(channel.slot)} · loaded spool unknown\n")
+    out.push("    E in mm$gap · positive ${mm(t.positive_nm)} · retracted ${mm(t.retracted_nm)} · recovered ${mm(t.recovered_nm)} · new advance ${mm(t.advance_nm)}\n")
+    for r in channel.roles {
+        out.push("    ${r.group} ${mm(r.advance_nm)} mm · L${r.first}–${r.last}")
+        if r.first_flush > 0 { out.push(" · includes ${mm(r.flush_advance_nm)} mm flush-marked from L${r.first_flush}") }
+        out.push("\n")
+    }
+    let diameter = if t.diameter_line > 0 { "${quantity(t.diameter_mm)} mm L${t.diameter_line}" } else { "unknown" }
+    let density = if t.density_line > 0 { "${quantity(t.density_g_cm3)} g/cm³ L${t.density_line}" } else { "unknown" }
+    let rate = if t.price_per_kg.is_some() { "${quantity(t.price_per_kg)} ${t.currency}/kg" } else { "unknown" }
+    let cost = if t.priced.is_some() { "${quantity(t.priced)} ${t.currency}" } else { "unknown" }
+    out.push("    Estimated on advance · diameter $diameter · density $density · assumed rate $rate · mass ${quantity(t.estimated_g)} g · cost $cost\n")
+}
+
+pub fn render_colour(j: Job, c: ColourEvidence, mut out: str) {
+    out.push("Material and purge · ${c.schema} · ${c.profile} · ${j.tower_basis}\n")
+    out.push("  Written change L ${known_mm(c.written_change_nm)} · new advance ${known_mm(c.advance_nm)}. Never add these lengths.\n")
+    if c.profile == "p1s" {
+        out.push("  AMS channel, slot, recovery, advance, change history and cost unknown. Positive E may include primes and recovery.\n")
+        for b in j.branches {
+            if b.label.starts_with("P1S_AMS_") {
+                out.push("  Conditional ${b.label} L${b.line}–${b.end_line} · ${b.outcome}\n")
+            }
+        }
+    } else {
+        if c.mixed_model_layers is .Some(layers) {
+            out.push("  Layers with multiple model tools · ${layers.len()}\n")
+            if c.model_runs is .Some(runs) {
+                for run in runs {
+                    out.push("    Model layers ${run.first_layer}–${run.last_layer} · L${run.first}–${run.last} ·")
+                    if run.tools.is_empty() { out.push(" no model advance") }
+                    for id in run.tools { out.push(" T$id") }
+                    out.push("\n")
+                }
+            }
+        } else { out.push("  Layers with multiple model tools unknown.\n") }
+        if !j.changes_known { out.push("  Change history unknown. Recorded directions are partial.\n") }
+        for edge in c.directions {
+            let noun = if edge.changes == 1 { "change" } else { "changes" }
+            out.push("  T${edge.previous} → T${edge.target} · ${edge.changes} $noun L${edge.first}–${edge.last} · requested ${known_mm(edge.requested_nm)}")
+            if edge.requested_nm.is_none() && edge.written > 0 {
+                out.push(" · ${edge.written} written L terms total ${mm(edge.written_nm)} mm")
+            }
+            if edge.matrix_mm3 is .Some(cell) { out.push(" · matrix ${cell.value} mm³ before multiplier L${cell.line}") }
+            out.push("\n")
+        }
+        for channel in c.channels {
+            for t in j.tools {
+                if t.id == channel.tool { role_terms(channel,t,mut out) }
+            }
+        }
+    }
+    if c.notes.gap_line > 0 { out.push("  Incomplete colour notes at L${c.notes.gap_line} · slot links withheld.\n") }
+    for a in c.notes.assignments {
+        out.push("  L${a.line} declared ${a.kind} ${a.value} · T${a.tool}\n")
+    }
+    for f in c.notes.settings { out.push("  L${f.line} declared ${f.key} = ${f.value}\n") }
+    for f in j.facts {
+        if f.key == "filament_type" || f.key == "filament_colour" || f.key == "filament_settings_id" ||
+            f.key == "flush_multiplier" || f.key == "flush_volumes_matrix" || f.key == "filament_cost" {
+            out.push("  L${f.line} declared ${f.key} = ${f.value}\n")
+        }
+    }
+    out.push("  Slicer maps and colours cannot identify a slot. Circular filament and declared density underpin estimates.\n")
+    out.push("  Flush markers are included once. Hidden effects, physical consumption, waste and measured cost unknown.\n")
+}

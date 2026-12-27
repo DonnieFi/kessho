@@ -1,10 +1,23 @@
 import { exportMiB } from './limits.js'
 import { $, box, button, dialog, el, glyph, letter, select, span, text } from './dom.js'
+import { adapters, printerNames } from './adapters.js'
 
-const slicers = { elegoo: 'ElegooSlicer 1.5.3.5', orca: 'OrcaSlicer 2.5.4',
-  bambu: 'Bambu Studio 02.09.02.65', cura: 'Cura 5.0.0', prusa: 'PrusaSlicer 2.9.2' }
-export const printers = { cc2: 'Centauri Carbon 2', p1s: 'Bambu Lab P1S', ender3: 'Creality Ender-3',
-  neptune3: 'Elegoo Neptune-3', s5: 'Ultimaker S5', s7: 'Ultimaker S7' }
+const slicers=Object.fromEntries(adapters.filter(a=>a.imports.length)
+  .map(a=>[a.id,(a.id==='cura'?'Cura':a.name)+' '+a.version]))
+export const printers={...printerNames,cc2:'Centauri Carbon 2'}
+
+export function adapterTable() {
+  const names=ids=>ids.map(id=>({cc2:'CC2',p1s:'P1S',ender3:'Ender-3',neptune3:'Neptune-3',
+    s5:'S5',s7:'S7'})[id]).join(', ')||'None'
+  const cell=(tag,contents)=>el(tag,{},contents)
+  const rows=adapters.map(a=>el('tr',{},cell('th',[a.name,a.version].filter(Boolean).join(' ')),
+    cell('td',names(a.imports)),cell('td',names(a.headless)),
+    cell('td',a.saveSliced3mf?'G-code, sliced 3MF':a.saveGcode?'G-code':'None')))
+  return el('details',{class:'adapterInfo'},el('summary',{},'Slicer support'),
+    el('table',{},el('thead',{},el('tr',{},...['Tested build','Import G-code','Slice locally','Save from slice']
+      .map(title=>cell('th',title)))),el('tbody',{},rows)),
+    el('p',{},'Imports need no installed slicer. Studio can slice offline with the optional engines or the separate Ender-3 preset. No hooks, uploads or printer controls.'))
+}
 
 export function profileFields(i, label, profile = {}, locked = false) {
   const field = (key, options) => select(key + ' ' + letter(i), profile[key.toLowerCase()] || 'auto',

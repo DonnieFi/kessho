@@ -8,9 +8,14 @@ import {lstat,mkdir,open,opendir,link,unlink} from 'node:fs/promises'
 import {basename,dirname,join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
-import {gzipSync} from 'node:zlib'
-import {checkedPlan,same,historyLimit,revisionLimit} from './ui/plan.js'
+import {gzipSync,gunzipSync} from 'node:zlib'
+import {isDeepStrictEqual} from 'node:util'
+import {checkedPlan,same,historyLimit,revisionLimit,sliceFacts} from './ui/plan.js'
+import {attemptReplay} from './attempt-replay.mjs'
 import {targets,ender} from './external.mjs'
+import {paintPlan,verifyHandoff} from './paint.mjs'
+import {presetLibrary,profileLimit} from './presets.mjs'
+import {fitInput,fitRevision,verifyFit} from './fit.mjs'
 import {exportBytes} from './ui/limits.js'
 import {receiptLimit as wireLimit} from './bridge.mjs'
 
@@ -168,9 +173,11 @@ async function publish(path,data) {
     await link(tmp,path)
   } finally {await unlink(tmp)}
 }
-export function projectStore(directory,{transfers,materialize,preset,archived=new Map()}) {
+export function projectStore(directory,{transfers,materialize,preset,archived=new Map(),designs,presets=presetLibrary([]),
+  savedReaders=[],paintOrigin={},checkAttempt,exportMachineAttempt,measurements,timing,recall}) {
   const root=join(directory,'.kessho-projects')
   const keyPath=join(directory,'.kessho-project-key')
+  const replay=attemptReplay({read:async id=>read(id,await key()),readSavedSlice})
   let busy=false
   async function key(create=false) {
     const stat=await lstat(root)
@@ -209,6 +216,27 @@ export function projectStore(directory,{transfers,materialize,preset,archived=ne
     try {await publish(join(root,id+'.blob'),data)}
     catch(e) {if (e.code!=='EEXIST') throw e;await asset(id,max)}
   }
+  // This capability stays inside the host. Read a signed revision and all
+  // three source identities again at review, use, save and reopen.
+  paintOrigin.check=async (revision,manifest,edition,swap)=>{
+    const doc=await read(revision,await key())
+    const {original,sceneSha256}=doc.design??{}
+    check(original&&doc.target==='elegoo-cc2'&&doc.edition===edition&&
+      doc.sourceSha256===manifest.sourceSha256&&doc.posedSha256===manifest.posedSha256&&
+      original===manifest.design?.originalSha256&&sceneSha256===manifest.design?.sceneSha256&&
+      same(doc.plan,manifest.plan))
+    await asset(original,16*MiB)
+    const data=(await asset(doc.sourceSha256,8*MiB)).toString('base64')
+    check(materialize({data,sourceSha256:doc.sourceSha256,plan:doc.plan}).manifest.posedSha256===doc.posedSha256)
+    return paintPlan(await asset(sceneSha256,3*MiB),manifest,revision,edition,swap)
+  }
+  async function checkPaint({transfer,edition},project) {
+    const {adapter,handoff}=transfer
+    if (!handoff) {check(adapter.format!=='kessho-painted/1');return}
+    verifyHandoff(await paintOrigin.check(handoff.revision,transfer,edition,handoff.swap),transfer)
+    if (project) await store(adapter.project.sha256,project,16*MiB)
+    else await asset(adapter.project.sha256,16*MiB)
+  }
   async function verifyReceipt(id) {
     const path=join(root,identifier(id)+'.blob')
     check(await fingerprint(path,packedLimit,true)===id)
@@ -232,7 +260,13 @@ export function projectStore(directory,{transfers,materialize,preset,archived=ne
       // Retain a bounded listing even if an older build exceeded capacity.
       if (rows.length>revisionLimit) break
       const id=file.name.slice(0,-5)
-      try {rows.push(info(id,await read(id,sign)))}
+      try {
+        const doc=await read(id,sign)
+        const slots=doc.entries.map(({number,transfer:t})=>({
+          number,sha256:t.gcodeSha256,layer:t.plan.layer,target:target(t.adapter.target??ender.id).label,
+          colours:t.handoff?(t.handoff.swap?'Swapped':'Painted'):null}))
+        rows.push({...info(id,doc),slots})
+      }
       catch {rows.push({id,damaged:true,at:''})}
     }
     return rows.sort((a,b)=>b.at.localeCompare(a.at))
@@ -241,6 +275,7 @@ export function projectStore(directory,{transfers,materialize,preset,archived=ne
   // On Linux the child locks our open directory description. Closing it (or
   // exiting) releases the lock, including after an interrupted first save.
   async function saveProject(input) {
+    if (Object.hasOwn(input,'fitAction')) input=fitInput(input)
     const {manifest}=materialize(input)
     await mkdir(root,{recursive:true,mode:0o700})
     const dir=await open(root,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
@@ -262,22 +297,70 @@ export function projectStore(directory,{transfers,materialize,preset,archived=ne
     const sources=[]
     const entries=list(input.entries,historyLimit,({link,number})=>{
       const item=transfers.get(link)??archived.get(link)
-      check(item?.receipt&&item.transfer.sourceSha256===sourceSha256&&Number.isSafeInteger(number)&&number>0)
+      check(item?.receipt&&!item.comparisonOnly&&item.transfer.sourceSha256===sourceSha256&&Number.isSafeInteger(number)&&number>0)
       sources.push(item)
       const {transfer,receipt:{sha256,gzipSha256},facts}=item
-      return {number,transfer,receipt:{sha256,gzipSha256},facts}
+      const nativeSha256=item.native?hash(item.native):undefined
+      return {number,transfer,receipt:{sha256,gzipSha256},facts,nativeSha256,edition:item.edition??null}
     })
     check(new Set(entries.map(e=>e.number)).size===entries.length&&new Set(sources).size===entries.length)
-    const attempts=list(input.attempts,128,attempt)
-    for (const a of attempts) check(entries.some(e=>e.transfer.gcodeSha256===a.sha256&&e.receipt.sha256===a.receiptSha256)||
-      prior?.attempts.some(old=>same(a,old)))
-    const doc={schema:'kessho.studio/1',name,branch:label(input.branch),parent,at:new Date().toISOString(),
+    const attempts=list(input.attempts,128,row=>({...attempt(row),
+      ...(Object.hasOwn(row,'workshop')?{workshop:row.workshop}:{}),
+      ...(Object.hasOwn(row,'measurement')?{measurement:row.measurement}:{}),
+      ...(Object.hasOwn(row,'replayNotes')?{replayNotes:row.replayNotes}:{})}))
+    const observations=new Map(),inherited=prior?.attempts.slice()??[]
+    // The host adds an ID and evidence when it signs a reading. A retry
+    // can contain the original unenriched row, even with a new note.
+    const eventKey=a=>JSON.stringify([a.sha256,a.receiptSha256,a.at,a.outcome,
+      a.workshop?['device',a.workshop.id]:['manual',a.machine]])
+    const seen=new Set(inherited.map(eventKey))
+    for (const [index,a] of attempts.entries()) {
+      // Compare the values, then carry forward the original signed row.
+      // Object key order can change as the UI round-trips replay notes.
+      const previous=inherited.findIndex(old=>isDeepStrictEqual(a,old))
+      if (previous>=0) {
+        attempts[index]=inherited.splice(previous,1)[0]
+        continue
+      }
+      const event=eventKey(a)
+      check(!seen.has(event))
+      seen.add(event)
+      check(!Object.hasOwn(a,'measurement')&&!Object.hasOwn(a,'replayNotes'))
+      check(entries.some(e=>e.transfer.gcodeSha256===a.sha256&&e.receipt.sha256===a.receiptSha256))
+      if (Object.hasOwn(a,'workshop')) {
+        check(checkAttempt)
+        await checkAttempt(a,observations)
+      }
+    }
+    // An ordinary branch retains its history. Accepting a new fit coupon
+    // creates a different model with its own attempts.
+    if (prior?.sourceSha256===sourceSha256&&!input.fitAction) check(inherited.length===0)
+    const ids=input.presets??[]
+    const edition=presets.edition(input.edition,input.target)
+    check(Array.isArray(ids)&&(!edition||ids.includes(edition))&&entries.every(e=>!e.edition||ids.includes(e.edition)))
+    const doc={schema:'kessho.studio/1',edition,presets:await presets.save(ids,store),name,branch:label(input.branch),parent,at:new Date().toISOString(),
       modelName:label(input.modelName,64),sourceSha256,posedSha256:manifest.posedSha256,plan,
       target:target(input.target).id,setup:target(input.target),entries,attempts,failures:list(input.failures,64,failure)}
+    const design=await designs?.save(input,store)
+    if (design) doc.design=design
+    const fit=await fitRevision(Object.hasOwn(input,'fitAction')?input.fitAction:null,doc,prior,asset)
+    if (fit) doc.fit=fit
+    let capture
+    if (Object.hasOwn(input,'observation')) {
+      check(measurements&&!input.fitAction&&attempts.length<=128)
+      capture=await measurements.bind(input.observation,doc,prior,input.entries)
+    }
+    if (Object.hasOwn(input,'replayNote')) {
+      check(measurements&&!capture&&!input.fitAction)
+      capture=await replay.bind(input.replayNote,doc,prior)
+    }
     const data=Buffer.from(JSON.stringify(doc))
     check(data.length<=MiB&&(await listProjects()).length<revisionLimit)
     await store(sourceSha256,Buffer.from(input.data,'base64'),8*MiB)
-    for (const {transfer,receipt,gcode} of sources) {
+    for (const item of sources) {
+      const {transfer,receipt,gcode,native}=item
+      if (transfer.handoff) await checkPaint(item,item.project)
+      if (native) await store(hash(native),native,profileLimit)
       if (!gcode) {
         await asset(transfer.gcodeSha256,exportBytes)
         await verifyReceipt(receipt.gzipSha256)
@@ -286,12 +369,14 @@ export function projectStore(directory,{transfers,materialize,preset,archived=ne
         await saveReceipt(receipt)
       }
     }
+    await capture?.savePhoto?.(store)
     const id=sign(data)
     await publish(join(root,id+'.json'),data)
-    return info(id,doc)
+    return {...info(id,doc),...(capture?{observed:capture.observed}:{})}
   }
-  async function openProject(id) {
+  async function verifiedEntries(id,numberToRead) {
     const doc=await read(id,await key())
+    verifyFit(doc)
     const {sourceSha256,plan,posedSha256}=doc
     const data=(await asset(sourceSha256,8*MiB)).toString('base64')
     const poses=new Map()
@@ -305,21 +390,59 @@ export function projectStore(directory,{transfers,materialize,preset,archived=ne
     check(doc.entries.length<=historyLimit)
     for (const item of doc.entries) {
       const {transfer,receipt,facts,number}=item
+      if (numberToRead!==undefined&&number!==numberToRead) continue
       const {adapter,gcodeSha256:sha256}=transfer
       const plan=checkedPlan(transfer.plan)
       const t=target(adapter.target??ender.id)
       check(transfer.sourceSha256===sourceSha256&&pose(plan)===transfer.posedSha256&&adapter.output.sha256===sha256)
       await asset(sha256,exportBytes)
+      await checkPaint(item)
       await verifyReceipt(receipt.gzipSha256)
       const link=randomUUID()
-      next.set(link,item)
-      entries.push({number,link,plan,sha256,facts,target:t.id,settings:adapter.settings,
+      const native=item.nativeSha256?await asset(item.nativeSha256,profileLimit):undefined
+      next.set(link,{...item,native})
+      entries.push({number,link,plan,sha256,facts,target:t.id,settings:adapter.settings,edition:item.edition??null,native:!!native,
+        ...(transfer.handoff?{handoff:transfer.handoff,projectSha256:adapter.project.sha256}:{}),
         receiptSha256:receipt.sha256,archived:true,stale:!await current(transfer,t)})
     }
+    const activate=doc.design?await designs.reopen(doc.design,sourceSha256,data,asset):undefined
+    return {doc,sourceSha256,data,entries,next,activate}
+  }
+  async function openProject(id) {
+    const {doc,sourceSha256,data,entries,next,activate}=await verifiedEntries(id)
     // Only publish links after every file and pose in the revision passed.
+    const snapshots=await presets.load(doc.presets??[],asset)
+    const design=activate?.()
     archived.clear()
     for (const [link,item] of next) archived.set(link,item)
-    return {...info(id,doc),data,sourceSha256,entries,attempts:doc.attempts,failures:doc.failures}
+    return {...info(id,doc),data,sourceSha256,entries,attempts:doc.attempts,failures:doc.failures,
+      presets:snapshots,edition:doc.edition??null,
+      ...(design?{design}:{}),...(doc.fit?{fit:doc.fit}:{})}
+  }
+  // A cross-revision preview has two separate, read-only links. Never
+  // activate the source designs, replace the editor's archived rows or
+  // grant either result permission to export or become a project entry.
+  async function compareRevisions(input) {
+    check(Array.isArray(input)&&input.length===2)
+    const fresh=new Map(),rows=[]
+    for (const choice of input) {
+      check(choice&&Object.keys(choice).sort().join(',')==='number,revision,sha256')
+      const {revision,number,sha256}=choice
+      check(Number.isSafeInteger(number)&&number>0)
+      const {entries,next,sourceSha256,doc}=await verifiedEntries(identifier(revision),number)
+      check(entries.length===1&&entries[0].sha256===identifier(sha256))
+      const row=entries[0],item=next.get(row.link)
+      const {name,branch}=doc
+      const {posedSha256,boundsMm,adapter}=item.transfer
+      check(adapter.input.sha256===posedSha256)
+      fresh.set(row.link,{...item,comparisonOnly:true})
+      rows.push({...row,target:target(row.target),modelSha:sourceSha256,
+        scenario:{revision,number,name,branch,posedSha256,boundsMm,version:adapter.slicer.version??null}})
+    }
+    check(rows[0].sha256!==rows[1].sha256)
+    for (const [link,item] of archived) if (item.comparisonOnly) archived.delete(link)
+    for (const [link,item] of fresh) archived.set(link,item)
+    return rows
   }
   // Avoid a single base64 transfer of up to 16 × 16 MiB through Chromium.
   // Recheck each digest at point of use, even after a successful open.
@@ -327,7 +450,44 @@ export function projectStore(directory,{transfers,materialize,preset,archived=ne
     const item=archived.get(link)
     check(item)
     await key()
+    if (item.transfer.handoff||item.comparisonOnly) {
+      await checkPaint(item)
+      await verifyReceipt(item.receipt.gzipSha256)
+    }
     return (await asset(item.transfer.gcodeSha256,exportBytes)).toString('base64')
+  }
+  // Host-only readers inspect one immutable entry without opening a project,
+  // replacing live links or granting export authority. Never expose a raw
+  // receipt, link, path or transfer through these extension points.
+  async function savedSlices(project) {
+    const doc=await read(project,await key())
+    return list(doc.entries,historyLimit,({number,transfer,receipt})=>({
+      slice:{project,number,sha256:transfer.gcodeSha256,receiptSha256:receipt.sha256},
+      target:target(transfer.adapter.target??ender.id).label,model:doc.modelName}))
+  }
+  async function readSavedSlice({project,number,sha256,receiptSha256}) {
+    const doc=await read(project,await key())
+    const matches=doc.entries.filter(e=>e.number===number)
+    check(matches.length===1)
+    const entry=matches[0],{transfer,receipt}=entry
+    await checkPaint(entry)
+    const {adapter,sourceSha256,posedSha256,plan}=transfer
+    check(sourceSha256===doc.sourceSha256&&adapter.input.sha256===posedSha256&&
+      adapter.output.sha256===sha256&&transfer.gcodeSha256===sha256&&receipt.sha256===receiptSha256)
+    const data=(await asset(sourceSha256,8*MiB)).toString('base64')
+    check(materialize({data,sourceSha256,plan}).manifest.posedSha256===posedSha256)
+    if (entry.nativeSha256) await asset(entry.nativeSha256,profileLimit)
+    const gcode=await asset(sha256,exportBytes)
+    const wire=gunzipSync(await asset(receipt.gzipSha256,packedLimit),{maxOutputLength:wireLimit})
+    check(hash(wire)===receiptSha256)
+    const report=JSON.parse(wire)
+    check(report.schema==='kessho/1'&&['cc2/1','exports/1','exports/2'].includes(report.rules)&&
+      Array.isArray(report.jobs)&&[1,2].includes(report.jobs.length)&&!!report.comparison===(report.jobs.length===2))
+    const sides=report.jobs.filter(j=>j.sha256===sha256&&j.byte_count===gcode.length)
+    const job=sides[0]
+    check(job&&['complete','partial'].includes(job.state)&&isDeepStrictEqual(sliceFacts(job),entry.facts)&&
+      sides.every(candidate=>isDeepStrictEqual(job,candidate)))
+    return {entry,target:target(adapter.target??ender.id),model:doc.modelName,job,gcode}
   }
   const exclusive=fn=>async input=>{
     check(!busy)
@@ -336,6 +496,43 @@ export function projectStore(directory,{transfers,materialize,preset,archived=ne
     catch {throw Error('Project unavailable. Check the private folder, revision limits and saved files.')}
     finally {busy=false}
   }
-  return {saveProject:exclusive(saveProject),openProject:exclusive(openProject),
-    listProjects:exclusive(listProjects),readProjectSlice:exclusive(readProjectSlice)}
+  async function evaluateTiming(input) {
+    const sign=await key()
+    const saved=id=>read(id,sign)
+    // Stream one signed manifest at a time. Do not open projects, activate
+    // their slice links or let the page supply an observation or a path.
+    async function visit(consume) {
+      const ids=[]
+      for await (const file of await opendir(root)) {
+        if (!/^[a-f0-9]{64}\.json$/.test(file.name)) continue
+        check(ids.length<revisionLimit)
+        ids.push(file.name.slice(0,-5))
+      }
+      for (const id of ids.sort()) await consume(await saved(id).catch(()=>null))
+    }
+    async function verify({transfer,receipt}) {
+      const id=identifier(transfer.gcodeSha256)
+      check(await fingerprint(join(root,id+'.blob'),exportBytes,true)===id)
+      await verifyReceipt(receipt.gzipSha256)
+    }
+    return timing(input,{read:saved,visit,verify})
+  }
+  const reviewed=Object.assign({},...savedReaders.map(register=>register({
+    savedSlices:exclusive(savedSlices),readSavedSlice:exclusive(readSavedSlice)})))
+  const savedAttempts=async id=>(await read(id,await key())).attempts
+  const readers={...measurements?.readers(savedAttempts,asset),
+    ...recall?.({read:async id=>read(id,await key()),readSavedSlice,
+      seal:async data=>(await key())('kessho.recall/1\0'+data)})}
+  return {...reviewed,saveProject:exclusive(saveProject),openProject:exclusive(openProject),
+    readAttemptReplay:exclusive(replay.open),
+    ...(timing?{evaluateTiming:exclusive(evaluateTiming)}:{}),
+    ...Object.fromEntries(Object.entries(readers).map(([key,fn])=>[key,exclusive(fn)])),
+    ...(exportMachineAttempt?{exportMachineAttempt:exclusive(input=>
+      exportMachineAttempt(input,savedAttempts))}:{}),
+    capturePresets:exclusive(presets.capturePresets),comparePresets:exclusive(presets.comparePresets),
+    compareRevisions:exclusive(compareRevisions),listProjects:exclusive(listProjects),readProjectSlice:exclusive(readProjectSlice)}
 }
+
+// The Workshop uses the same owner, mode, link and no-replace checks. Its
+// signing key, record format, history and browser bindings are independent.
+export {bytes as readPrivate,publish as publishPrivate}

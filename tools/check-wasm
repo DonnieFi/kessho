@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export BLOOD_OFFLINE=1 BLOOD_TOOLCHAIN_AUTO=0
+export BLOOD_CC="${BLOOD_CC:-clang}"
+tools/build-wasm
+(cd engine && blood build -o ../build/kessho)
+node --test experiments/wasm/reader.tear.test.mjs
+node workbench/verify-wasm.mjs "$@"

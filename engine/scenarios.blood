@@ -1,0 +1,363 @@
+namespace kessho
+
+// An opt-in projection of two existing reports. An operator describes the
+// already sliced plates. No multiplier is applied to a single-copy toolpath.
+@derive(std.Json)
+pub struct Batch {
+    pub copies: u64,
+    pub good: Option<u64>,
+    pub labour_min: Option<u64>,
+    pub setting: str,
+    pub observed_good: Option<u64> = .None,
+}
+
+@derive(std.Json)
+pub struct StudyPlan {
+    pub factor: str,
+    pub output: str,
+    pub controls: str,
+    pub compatible_flush: bool,
+    pub a: Batch,
+    pub b: Batch,
+}
+
+priv fn batch(spec: str, factor: str) -> Option<Batch> {
+    if spec.len() > 64 { return .None }
+    let fields = spec.split(":")
+    if fields.len() != 4 { return .None }
+    let .Some(copies) = index_value(fields[0],10000) else { return .None }
+    if copies == 0 { return .None }
+    let good = index_value(fields[1],copies)
+    let labour = index_value(fields[2],100000)
+    if (good.is_none() && fields[1] != "?") || (labour.is_none() && fields[2] != "?") { return .None }
+    let s = fields[3]
+    let allowed = match factor {
+        "batch" => s == "copies",
+        "pose" => s == "flat" || s == "edge" || s == "inverted" || s == "other",
+        "split" => s == "whole" || s == "split",
+        "layout" => s == "separate" || s == "mixed" || s == "inset",
+        "flush" => s == "dedicated" || s == "infill" || s == "support" || s == "both",
+        _ => false,
+    }
+    if !allowed { return .None }
+    .Some(Batch { copies, good, labour_min: labour, setting: s.clone() })
+}
+
+pub fn study_plan(spec: str, left: str, right: str, compatible: bool) -> Option<StudyPlan> {
+    if spec.len() > 64 { return .None }
+    let f = spec.split(":")
+    if f.len() != 3 || compatible && f[0] != "flush" { return .None }
+    if f[1] != "assumed" && f[1] != "unknown" && f[1] != "appearance" &&
+        f[1] != "function" && f[1] != "both" { return .None }
+    if f[2] != "reviewed" && f[2] != "mixed" && f[2] != "unknown" { return .None }
+    let .Some(a) = batch(left,f[0]) else { return .None }
+    let .Some(b) = batch(right,f[0]) else { return .None }
+    .Some(StudyPlan { factor: f[0].clone(), output: f[1].clone(), controls: f[2].clone(),
+        compatible_flush: compatible, a, b })
+}
+
+@derive(std.Json, Copy)
+pub struct StudyAmounts {
+    pub a: Option<f64>,
+    pub b: Option<f64>,
+    pub delta: Option<f64>,
+}
+
+@derive(std.Json)
+pub struct StudyMetric {
+    pub key: str,
+    pub unit: str,
+    pub basis: str,
+    pub plate: StudyAmounts,
+    pub per_good: StudyAmounts,
+}
+
+@derive(std.Json)
+pub struct StudyRate {
+    pub tool: u64,
+    pub rate_per_kg: Option<f64>,
+    pub currency: str,
+    pub diameter_mm: Option<f64>,
+    pub density_g_cm3: Option<f64>,
+    pub diameter_line: u64,
+    pub density_line: u64,
+}
+
+@derive(std.Json, Copy)
+pub struct SettingFlag {
+    pub line: u64 = 0,
+    pub enabled: Option<bool> = .None,
+}
+
+@derive(std.Json)
+pub struct StudySide {
+    pub sha256: str,
+    pub state: str,
+    pub printer: str,
+    pub slicer: str,
+    pub requested_slicer: str,
+    pub requested_printer: str,
+    pub findings: u64,
+    pub suppressed: u64,
+    pub tower_basis: str,
+    pub pricing: str,
+    pub currency: str,
+    pub time_scope: str,
+    pub time_line: u64,
+    pub mass_line: u64,
+    pub layers: u64,
+    pub change_line: u64 = 0,
+    pub request_line: u64 = 0,
+    pub advance_line: u64 = 0,
+    pub tower_line: u64 = 0,
+    pub support_line: u64 = 0,
+    pub support_advance_mm: Option<f64> = .None,
+    pub mixed_line: u64 = 0,
+    pub mixed_layers: Option<u64> = .None,
+    pub flush_into_infill: SettingFlag = SettingFlag {},
+    pub flush_into_objects: SettingFlag = SettingFlag {},
+    pub flush_into_support: SettingFlag = SettingFlag {},
+    pub marked_model_support_flush_mm: Option<f64> = .None,
+    pub marked_line: u64 = 0,
+    pub rates: Vec<StudyRate> = [],
+    pub measured_cost: Option<f64> = .None,
+    pub measured_waste_g: Option<f64> = .None,
+    pub hidden_purge_g: Option<f64> = .None,
+    pub quality: str = "unknown",
+}
+
+@derive(std.Json)
+pub struct ScenarioStudy {
+    pub schema: str = "kessho.scenarios/1",
+    pub analyzer: str,
+    pub rules: str,
+    pub direction: str = "B - A",
+    pub tower_policy: str,
+    pub process_details: bool,
+    pub requested_rates: Vec<Rate>,
+    pub plan: StudyPlan,
+    pub jobs: Vec<StudySide> = [],
+    pub metrics: Vec<StudyMetric> = [],
+    pub different: Vec<str> = [],
+    pub missing: Vec<str> = [],
+    pub limits: Vec<str> = [],
+    pub scope: str = "Operator assumptions for complete sets on two existing plates. Export evidence cannot verify geometry or yield. Labour is unpriced. Hidden purge, physical waste, quality and actual cost remain unknown.",
+}
+
+// Missing, conditional, duplicate or unrecognised declarations do not
+// establish a policy. Never copy arbitrary configuration text to a study.
+priv fn flag(notes: ColourNotes, key: str) -> SettingFlag {
+    let out = SettingFlag {}
+    if notes.gap_line > 0 { return out }
+    for f in notes.settings {
+        if f.key != key { continue }
+        if out.line != 0 { return SettingFlag {} }
+        out.line = f.line
+        if f.value == "0" || f.value == "1" { out.enabled = .Some(f.value == "1") }
+    }
+    out
+}
+
+priv fn first_line(old: u64, next: u64) -> u64 {
+    if old == 0 || (next > 0 && next < old) { next } else { old }
+}
+
+priv fn study_side(job: Job, side: InsightJob, choice: ImportChoice) -> StudySide {
+    let out = StudySide { sha256: job.sha256.clone(), state: job.state.clone(),
+        printer: side.printer.clone(), slicer: side.slicer.clone(), time_scope: side.time_scope.clone(),
+        time_line: side.time_line, mass_line: side.mass_line,
+        requested_slicer: choice.slicer.clone(), requested_printer: choice.printer.clone(),
+        findings: job.issues.len(), suppressed: job.suppressed, tower_basis: job.tower_basis.clone(),
+        pricing: job.pricing.clone(), currency: job.currency.clone(), layers: job.layers.len() }
+    if job.state == "invalid" { return out }
+    for e in job.selections {
+        if e.kind == "change" {
+            if out.change_line == 0 { out.change_line = e.line }
+            // A bare tool selection contributes no written length.
+            if e.request_nm.is_some() { out.request_line = e.line; break }
+        }
+    }
+    for b in job.buckets {
+        out.advance_line = first_line(out.advance_line,b.first)
+        if b.group == "tower" { out.tower_line = first_line(out.tower_line,b.first) }
+        if b.group == "support" { out.support_line = first_line(out.support_line,b.first) }
+    }
+    if job.advances_known && !job.tools.is_empty() && job.unclassified_nm == 0 {
+        out.support_advance_mm = .Some(job.support_nm.to_f64()/1000000.0)
+    }
+    for t in job.tools {
+        out.rates.push(StudyRate { tool: t.id, rate_per_kg: t.price_per_kg, currency: t.currency.clone(),
+            diameter_mm: t.diameter_mm, density_g_cm3: t.density_g_cm3,
+            diameter_line: t.diameter_line, density_line: t.density_line })
+    }
+    if job.colour is .Some(c) {
+        out.flush_into_infill = flag(c.notes,"flush_into_infill")
+        out.flush_into_objects = flag(c.notes,"flush_into_objects")
+        out.flush_into_support = flag(c.notes,"flush_into_support")
+        if c.mixed_model_layers is .Some(layers) {
+            out.mixed_layers = .Some(layers.len())
+            if !layers.is_empty() { out.mixed_line = layers[0].line }
+        }
+        // A marked subset is already counted in part/support and explicit E.
+        // Absence of a marker is not evidence of zero hidden purge.
+        let marked: i64 = 0
+        for channel in c.channels {
+            for role in channel.roles {
+                if role.group == "part" || role.group == "support" {
+                    out.marked_line = first_line(out.marked_line,role.first_flush)
+                    marked += role.flush_advance_nm
+                }
+            }
+        }
+        if out.marked_line > 0 && job.advances_known && job.unclassified_nm == 0 {
+            out.marked_model_support_flush_mm = .Some(marked.to_f64()/1000000.0)
+        }
+    }
+    out
+}
+
+priv fn policies_match(s: StudySide, setting: str) -> bool {
+    s.flush_into_infill.enabled == .Some(setting == "infill" || setting == "both") &&
+        s.flush_into_support.enabled == .Some(setting == "support" || setting == "both")
+}
+
+priv fn layout_conflict(s: StudySide, setting: str) -> bool {
+    if s.mixed_layers is .Some(n) {
+        return (setting == "separate" && n > 0) || (setting == "mixed" && n == 0)
+    }
+    false
+}
+
+priv fn limits(p: StudyPlan, a: StudySide, b: StudySide, d: Comparison, policy: TowerPolicy) -> Vec<str> {
+    let problems: Vec<str> = []
+    if p.output != "assumed" { problems.push("Equivalent appearance and function have not been assumed.") }
+    if p.controls != "reviewed" { problems.push("Other factors changed or remain unchecked.") }
+    if (p.a.good ?? 0) == 0 || (p.b.good ?? 0) == 0 { problems.push("Both plates need positive assumed good counts.") }
+    if d.same_bytes { problems.push("Both files have identical bytes. A different plate needs its own export.") }
+    if a.state == "invalid" || b.state == "invalid" { problems.push("Invalid export.") }
+    if a.printer.is_empty() || a.slicer.is_empty() || a.printer != b.printer || a.slicer != b.slicer {
+        problems.push("Different or unverified printers or slicers.")
+    }
+    if policy != .Profile { problems.push("Counterfactual tower interpretation. Restore the profile for a plate study.") }
+    if p.factor == "batch" {
+        if p.a.copies == p.b.copies { problems.push("Batch size did not change.") }
+    } else {
+        if p.a.copies != p.b.copies { problems.push("Copy count also changed.") }
+        if p.a.setting == p.b.setting { problems.push("The selected factor did not change.") }
+    }
+    if p.factor == "layout" && (layout_conflict(a,p.a.setting) || layout_conflict(b,p.b.setting)) {
+        problems.push("Mixed model layers contradict the selected colour layout.")
+    }
+    if a.flush_into_objects.enabled != b.flush_into_objects.enabled {
+        problems.push("Object flushing also changed.")
+    }
+    if p.factor == "flush" {
+        if !p.compatible_flush { problems.push("Check material compatibility and appearance before assuming flush reuse.") }
+        if !policies_match(a,p.a.setting) || !policies_match(b,p.b.setting) {
+            problems.push("Unique written flush settings do not confirm both policies.")
+        }
+    } else if a.flush_into_infill.enabled != b.flush_into_infill.enabled ||
+        a.flush_into_support.enabled != b.flush_into_support.enabled {
+        problems.push("Flush declarations differ.")
+    }
+    if !d.different.is_empty() { problems.push("Additional profile declarations differ.") }
+    problems
+}
+
+priv fn divided(value: Option<f64>, good: Option<u64>, scale: f64) -> Option<f64> {
+    let .Some(n) = good else { return .None }
+    if n > 0 {
+        if value is .Some(v) { return .Some(v/(n.to_f64()*scale)) }
+    }
+    .None
+}
+
+priv fn amounts(a: Option<f64>, b: Option<f64>, comparable: bool) -> StudyAmounts {
+    let out = StudyAmounts { a, b, delta: .None }
+    if comparable {
+        if a is .Some(x) {
+            if b is .Some(y) { out.delta = .Some(y-x) }
+        }
+    }
+    out
+}
+
+priv fn metric(key: str, unit: str, basis: str, a: Option<f64>, b: Option<f64>,
+    comparable: bool, scale: f64, mut result: ScenarioStudy) {
+    // Keep integer micrograms and nanometres in their original scale until
+    // dividing. Identical ratios must stay ties, including 0.3/3 and 0.1/1.
+    let raw = amounts(a,b,comparable)
+    let unit_a = divided(a,result.plan.a.good,scale)
+    let unit_b = divided(b,result.plan.b.good,scale)
+    let plate = StudyAmounts { a: divided(a,.Some(1),scale), b: divided(b,.Some(1),scale),
+        delta: divided(raw.delta,.Some(1),scale) }
+    result.metrics.push(StudyMetric { key: key.clone(), unit: unit.clone(), basis: basis.clone(), plate,
+        per_good: amounts(unit_a,unit_b,comparable && result.limits.is_empty()) })
+}
+
+priv fn count_value(v: Option<u64>) -> Option<f64> {
+    if v is .Some(n) { return .Some(n.to_f64()) }
+    .None
+}
+
+priv fn fixed_count(v: Option<i64>) -> Option<f64> {
+    if v is .Some(n) { return .Some(n.to_f64()) }
+    .None
+}
+
+priv fn changes(j: Job) -> Option<f64> {
+    if j.changes_known { .Some(j.changes.to_f64()) } else { .None }
+}
+
+priv fn request_length(j: Job) -> Option<f64> {
+    if j.requests_known && j.request_count > 0 { fixed_count(.Some(j.change_nm)) } else { .None }
+}
+
+priv fn advance(j: Job, tower: bool) -> Option<f64> {
+    if !j.advances_known || j.tools.is_empty() { return .None }
+    if !tower { return fixed_count(.Some(j.advance_nm)) }
+    if j.unclassified_nm == 0 { fixed_count(.Some(j.tower_nm)) } else { .None }
+}
+
+pub fn study(report: Report, plan: StudyPlan, left: PhaseMarks, right: PhaseMarks,
+    options: Options) -> ScenarioStudy {
+    let tower = match options.policy {
+        .Profile => "profile",
+        .Include => "include",
+        .Skip => "skip",
+        .Unknown => "unknown",
+    }
+    let result = ScenarioStudy { analyzer: report.analyzer.clone(), rules: report.rules.clone(), plan: plan.clone(),
+        tower_policy: tower, process_details: options.a.process_details, requested_rates: options.rates.clone() }
+    if report.jobs.len() != 2 || report.comparison.is_none() {
+        result.limits.push("Two complete input frames are required.")
+        return result
+    }
+    let .Some(d) = report.comparison else { return result }
+    let a = report.jobs[0]
+    let b = report.jobs[1]
+    let x = insight_job(a,left)
+    let y = insight_job(b,right)
+    result.jobs.push(study_side(a,x,options.a))
+    result.jobs.push(study_side(b,y,options.b))
+    result.different = d.different.clone()
+    result.missing = d.missing.clone()
+    result.limits = limits(result.plan,result.jobs[0],result.jobs[1],d,options.policy)
+    if a.state == "invalid" || b.state == "invalid" { return result }
+    let timed = x.time_scope != "unknown" && x.time_scope == y.time_scope &&
+        (x.model_s ?? 0) <= (x.declared_s ?? 0) && (y.model_s ?? 0) <= (y.declared_s ?? 0)
+    metric("declared_s","s","slicer",count_value(a.declared_s),count_value(b.declared_s),
+        timed && d.declared_s.is_some(),1.0,mut result)
+    metric("declared_g","g","slicer",fixed_count(a.declared_micro_g),fixed_count(b.declared_micro_g),
+        d.declared_micro_g.is_some(),1000000.0,mut result)
+    metric("changes","changes","logical",changes(a),changes(b),d.changes.is_some(),1.0,mut result)
+    metric("request_mm","mm","written change L",request_length(a),request_length(b),d.change_nm.is_some(),1000000.0,mut result)
+    metric("advance_mm","mm","explicit E",advance(a,false),advance(b,false),d.advance_nm.is_some(),1000000.0,mut result)
+    metric("tower_mm","mm","subset of explicit E",advance(a,true),advance(b,true),d.tower_nm.is_some(),1000000.0,mut result)
+    metric("estimated_g","g","explicit E",a.estimated_g,b.estimated_g,d.estimated_g.is_some(),1.0,mut result)
+    metric("priced","currency","explicit E",a.priced,b.priced,d.priced.is_some(),1.0,mut result)
+    let minutes_a = count_value(result.plan.a.labour_min)
+    let minutes_b = count_value(result.plan.b.labour_min)
+    metric("labour_min","min","assumed, unpriced",minutes_a,minutes_b,true,1.0,mut result)
+    result
+}

@@ -542,3 +542,20 @@ button.replay-open { padding: 4px 11px; width: auto; border: 1px solid var(--lin
   .compare-head {gap:5px}
   .compare-head .linked {font-size:12px;padding-inline:6px;gap:4px}
 }
+
+/* Compact evidence tables fit in the existing settings dialog. */
+dialog:has(.adapterGaps) {width:min(720px,94vw);max-height:94dvh;padding:18px}
+.adapterInfo {margin-top:14px}
+.adapterInfo summary {cursor:pointer;color:var(--mint)}
+.adapterInfo p {font-size:13px}
+.adapterInfo table,.adapterGaps {width:100%;border-collapse:collapse;table-layout:fixed;margin:14px 0;font-size:13px;overflow-wrap:anywhere}
+.adapterInfo :is(th,td),.adapterGaps :is(th,td) {padding:7px;border-bottom:1px solid var(--line);text-align:left}
+.adapterInfo th:first-child {width:27%}
+.adapterGaps th:first-child {width:39%}
+.adapterGaps :is(td,th:not(:first-child)) {text-align:right}
+.adapterGaps .gap,.settingsRow.missing b {color:var(--amber)}
+.adapterInfo thead,.adapterGaps thead {color:var(--label)}
+@media(max-width:600px){
+  .adapterInfo table,.adapterGaps {font-size:12px}
+  .adapterInfo :is(th,td),.adapterGaps :is(th,td) {padding:5px 3px}
+}

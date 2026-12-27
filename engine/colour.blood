@@ -1,0 +1,286 @@
+namespace kessho
+
+// Optional, source-linked indexes over the existing ledgers. No separate
+// interpreter and no change to the material, price or branch rules.
+@derive(std.Json)
+pub struct ColourValue {
+    pub line: u64,
+    pub value: str,
+}
+
+@derive(std.Json)
+pub struct Assignment {
+    pub line: u64,
+    pub kind: str,
+    pub tool: u64,
+    pub value: str,
+}
+
+@derive(std.Json)
+pub struct ColourNotes {
+    pub settings: Vec<Fact> = [],
+    pub assignments: Vec<Assignment> = [],
+    pub gap_line: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct ColourRole {
+    pub group: str,
+    pub first: u64,
+    pub last: u64,
+    pub advance_nm: i64 = 0,
+    pub flush_advance_nm: i64 = 0,
+    pub first_flush: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct ColourChannel {
+    pub tool: u64,
+    pub colour: Option<ColourValue>,
+    pub material: Option<ColourValue>,
+    pub slot: Option<ColourValue>,
+    pub loaded_spool: Option<str> = .None,
+    pub roles: Vec<ColourRole> = [],
+}
+
+@derive(std.Json)
+pub struct FlushDirection {
+    pub previous: u64,
+    pub target: u64,
+    pub first: u64,
+    pub last: u64,
+    pub changes: u64 = 0,
+    pub written: u64 = 0,
+    pub written_nm: i64 = 0,
+    pub requested_nm: Option<i64> = .None,
+    pub matrix_mm3: Option<ColourValue> = .None,
+}
+
+@derive(std.Json, Copy)
+pub struct MixedLayer {
+    pub id: u64,
+    pub line: u64,
+}
+
+@derive(std.Json)
+pub struct ModelRun {
+    pub first_layer: u64,
+    pub last_layer: u64,
+    pub first: u64,
+    pub last: u64,
+    pub tools: Vec<u64>,
+}
+
+@derive(std.Json)
+pub struct ColourEvidence {
+    pub schema: str = "kessho-colour/1",
+    pub profile: str,
+    pub notes: ColourNotes,
+    pub planned_changes: Option<u64> = .None,
+    pub written_change_nm: Option<i64> = .None,
+    pub advance_nm: Option<i64> = .None,
+    pub channels: Vec<ColourChannel> = [],
+    pub directions: Vec<FlushDirection> = [],
+    pub model_runs: Option<Vec<ModelRun>> = .None,
+    pub mixed_model_layers: Option<Vec<MixedLayer>> = .None,
+    pub measured_cost: Option<f64> = .None,
+    pub measured_waste_g: Option<f64> = .None,
+}
+
+// Inert Kessho annotations express an assignment in a file. They never
+// select a tool, change extrusion accounting or identify a loaded spool.
+priv fn read_assignment(note: str, line: u64) -> Option<Assignment> {
+    let at: u64 = 0
+    let kind = word(note,mut at)
+    if kind != "PART" && kind != "PAINT" && kind != "SLOT" { return .None }
+    let target = word(note,mut at)
+    if !target.starts_with("T") { return .None }
+    let .Some(tool) = index_value(target[1..],31) else { return .None }
+    let value = word(note,mut at)
+    if value.is_empty() || value.len() > 64 || at != note.len() { return .None }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if (c < '0' || c > '9') && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') &&
+            c != '-' && c != '_' && c != '.' { return .None }
+    }
+    .Some(Assignment { line, kind: kind.to_owned(), tool, value: value.to_owned() })
+}
+
+pub fn colour_note(note: str, line: u64, config: bool, mut notes: ColourNotes) {
+    if notes.gap_line > 0 { return }
+    let at: u64 = 0
+    if !config && note.starts_with("KESSHO_COLOUR_V1") && word(note,mut at) == "KESSHO_COLOUR_V1" {
+        if notes.assignments.len() < 128 {
+            if read_assignment(note[at..],line) is .Some(a) {
+                notes.assignments.push(a)
+                return
+            }
+        }
+        notes.gap_line = line
+    } else if config {
+        let eq = note.find(" = ") ?? note.len()
+        if eq == note.len() { return }
+        let key: view str = note[..eq]
+        if key != "filament_map" && key != "filament_map_mode" && key != "flush_into_infill" &&
+            key != "flush_into_objects" && key != "flush_into_support" { return }
+        let value = std.text.trim_view(note[eq+3..])
+        if notes.settings.len() >= 32 || value.len() > 512 {
+            notes.gap_line = line
+            return
+        }
+        notes.settings.push(Fact { line, key: key.to_owned(), value: value.to_owned() })
+    }
+}
+
+// A second declaration, or one recorded slot assigned to two tools,
+// prevents a unique attribution. Preserve all records for inspection.
+priv fn recorded_slot(notes: ColourNotes, tool: u64) -> Option<ColourValue> {
+    if notes.gap_line > 0 { return .None }
+    for a in notes.assignments {
+        if a.kind != "SLOT" || a.tool != tool { continue }
+        for b in notes.assignments {
+            if b.kind == "SLOT" && a.line != b.line && (a.tool == b.tool || a.value == b.value) {
+                return .None
+            }
+        }
+        return .Some(ColourValue { line: a.line, value: a.value.clone() })
+    }
+    .None
+}
+
+priv fn material_label(job: Job, key: str, id: u64) -> Option<ColourValue> {
+    let raw = fact(job,key).to_owned()
+    if raw.is_empty() { return .None }
+    let values = raw.split(";")
+    if id >= values.len() { return .None }
+    let v = std.text.trim_view(values[id])
+    if v.is_empty() || v == "\"\"" { return .None }
+    for entry in job.facts {
+        if entry.key == key { return .Some(ColourValue { line: entry.line, value: v.to_owned() }) }
+    }
+    .None
+}
+
+// Only the reviewed two-colour Elegoo layout has a qualified matrix
+// interpretation. Preserve the printed volume before the multiplier.
+// An absent L never acquires a substitute value from this matrix.
+priv fn matrix_cell(job: Job, from: u64, to: u64) -> Option<ColourValue> {
+    if from > 1 || to > 1 || !fact(job,"slicer").starts_with("ElegooSlicer 1.5.3.5") ||
+        fact(job,"printer_model") != "Elegoo Centauri Carbon 2" || fact(job,"support_mms") != "1" ||
+        fact(job,"nozzle_diameter") != "0.4" ||
+        fact(job,"filament_type").to_owned().split(";").len() != 2 ||
+        fact(job,"filament_colour").to_owned().split(";").len() != 2 { return .None }
+    for id in 0..2 {
+        if material_label(job,"filament_type",id).is_none() ||
+            material_label(job,"filament_colour",id).is_none() { return .None }
+    }
+    let values = fact(job,"flush_volumes_matrix").to_owned().split(",")
+    if values.len() != 4 { return .None }
+    for v in values {
+        if (decimal(std.text.trim_view(v)) ?? -1) < 0 { return .None }
+    }
+    for entry in job.facts {
+        if entry.key == "flush_volumes_matrix" {
+            return .Some(ColourValue { line: entry.line, value: std.text.trim_view(values[from*2+to]).to_owned() })
+        }
+    }
+    .None
+}
+
+priv fn directions(job: Job) -> Vec<FlushDirection> {
+    let result: Vec<FlushDirection> = []
+    for e in job.selections {
+        if e.kind != "change" { continue }
+        let .Some(previous) = e.previous else { continue }
+        let i: u64 = 0
+        while i < result.len() && (result[i].previous != previous || result[i].target != e.target) { i += 1 }
+        if i == result.len() {
+            result.push(FlushDirection { previous, target: e.target, first: e.line, last: e.line,
+                matrix_mm3: matrix_cell(job,previous,e.target) })
+        }
+        result[i].last = e.line
+        result[i].changes += 1
+        if e.request_nm is .Some(n) {
+            result[i].written += 1
+            result[i].written_nm += n
+        }
+    }
+    for edge in mut result {
+        if job.changes_known && job.requests_known && edge.changes == edge.written {
+            edge.requested_nm = .Some(edge.written_nm)
+        }
+    }
+    result
+}
+
+priv fn colour_role(m: Motion, n: i64, mut roles: Vec<ColourRole>) {
+    let group = feature_group(m.feature)
+    let i: u64 = 0
+    while i < roles.len() && roles[i].group != group { i += 1 }
+    if i == roles.len() { roles.push(ColourRole { group, first: m.line, last: m.line }) }
+    roles[i].last = m.line
+    roles[i].advance_nm += n
+    // A marked contribution is already contained in advance_nm.
+    if m.flush_line > 0 {
+        if roles[i].first_flush == 0 { roles[i].first_flush = m.line }
+        roles[i].flush_advance_nm += n
+    }
+}
+
+// Equal tool sets can occur in a different order on alternate layers.
+// Only join consecutive marker IDs, and never count tower-only material
+// as part of the model. Missing attribution prevents an exact layer story.
+priv fn model_layers(job: Job, mut c: ColourEvidence) {
+    if !job.advances_known || job.unclassified_nm > 0 || job.layers.is_empty() { return }
+    let mixed: Vec<MixedLayer> = []
+    let runs: Vec<ModelRun> = []
+    let attributed: i64 = 0
+    for layer in job.layers {
+        let tools: Vec<u64> = []
+        for b in layer.buckets {
+            if b.group != "part" { continue }
+            attributed += b.advance_nm
+            if !tools.contains(b.tool) { tools.push(b.tool) }
+        }
+        if tools.len() > 1 { mixed.push(MixedLayer { id: layer.id, line: layer.line }) }
+        let n = runs.len()
+        if n > 0 && runs[n-1].last_layer + 1 == layer.id && runs[n-1].tools.len() == tools.len() &&
+            !(tools.any { id => !runs[n-1].tools.contains(id) }) {
+            runs[n-1].last_layer = layer.id
+            runs[n-1].last = layer.line
+        } else {
+            runs.push(ModelRun { first_layer: layer.id, last_layer: layer.id,
+                first: layer.line, last: layer.line, tools })
+        }
+    }
+    if attributed != job.part_nm { return }
+    c.model_runs = .Some(runs)
+    c.mixed_model_layers = .Some(mixed)
+}
+
+pub fn colour_evidence(job: Job, move notes: ColourNotes, p1s: bool) -> ColourEvidence {
+    let profile = if p1s { "p1s" } else if fact(job,"slicer").is_empty() { "trace" } else { "cc2" }
+    let c = ColourEvidence { profile, notes }
+    // A declared P1S colour, vector index or conditional AMS command
+    // cannot identify the channel responsible for the signed E words.
+    if p1s { return c }
+    if job.changes_known { c.planned_changes = .Some(job.changes) }
+    if job.requests_known && job.request_count > 0 { c.written_change_nm = .Some(job.change_nm) }
+    if job.advances_known && !job.tools.is_empty() { c.advance_nm = .Some(job.advance_nm) }
+    c.directions = directions(job)
+    model_layers(job,mut c)
+    for t in job.tools {
+        c.channels.push(ColourChannel { tool: t.id, material: material_label(job,"filament_type",t.id),
+            colour: material_label(job,"filament_colour",t.id), slot: recorded_slot(c.notes,t.id) })
+    }
+    for m in job.moves {
+        let .Some(n) = m.advance_nm else { continue }
+        if n <= 0 { continue }
+        for channel in mut c.channels {
+            if m.tool != .Some(channel.tool) { continue }
+            colour_role(m,n,mut channel.roles)
+            break
+        }
+    }
+    c
+}

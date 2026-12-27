@@ -5,7 +5,7 @@ only analyzer. Build it with `tools/check` first. Use Node 24.4+ with the
 locked dependencies (`npm ci --prefix workbench --ignore-scripts --no-audit
 --no-fund`). Run `npm test --prefix workbench` for the local tests.
 
-## Studio · prepare an STL, slice locally, inspect and compare
+## Studio · prepare a model, slice locally, inspect and compare
 
 The Studio host uses the offline inspector, native analyzer and receipt
 format. To slice for the Centauri Carbon 2 or Bambu Lab P1S, follow
@@ -24,10 +24,15 @@ engine versions and caveats.
 
 In **Prepare**, choose [**Slicer matrix**](../docs/matrix.md) to try up
 to three setups on the same posed mesh, sort by the slicers' estimates
-and send any two accepted rows to **Compare**.
+and send any two accepted rows to **Compare**. Open
+[**Compare priorities**](../docs/matrix.md#compare-priorities) for a
+source-linked comparison of time, mass, model paths and supports.
+Use **W** to review findings by phase.
 
-1. **Open STL** or drop a single regular ASCII or binary STL (8 MiB limit).
-   Units are assumed to be mm. Dragging changes the camera, not the part.
+1. **Open model** or drop a single ASCII or binary STL (8 MiB, mm assumed).
+   To inspect a [3MF or STEP design](../docs/model-import.md) up to 16 MiB,
+   check its unit, dimensions, parts and losses. Choose **Use geometry only**
+   to prepare one mesh. Dragging changes the camera, not the part.
    Edit the axis fields or use **Ask Kessho**. Choose **Apply change** to
    accept a proposal. Undo/redo keeps up to 50 edits. Save STL writes a new
    geometry-only mesh, centred in X/Y and seated at zero. It doesn't repair
@@ -46,7 +51,7 @@ and send any two accepted rows to **Compare**.
    Its optional tests use `KESSHO_SLICER_PRESET` pointing to the reviewed file.
    The analyzer also limits a job to 250,000 moves and 500,000 lines. A
    generated export can reach those limits well below 16 MiB. Failed slices
-   leave the STL and earlier accepted slices in place.
+   leave the model and earlier accepted slices in place.
 3. **Inspect** reads unchanged output bytes with Blood. Play layers, choose
    Cutaway, click a strand, press S. **Ask** returns to the matching pose to
    ask about the slice. Back in **Prepare**, change one setting, slice again
@@ -67,6 +72,30 @@ and send any two accepted rows to **Compare**.
    hashes, requested and resolved settings and the receipt hash. Review
    partial analysis and unknown commands. No printer connection or start
    command is provided. Existing files are never overwritten.
+
+### Revisit a plan
+
+In **Projects**, [compare saved plans](../docs/projects.md#compare-two-saved-plans)
+to trace a difference to its original slice. In **Compare**, open
+[Scenario study](../docs/scenarios.md) to compare whole plates or cost per
+assumed good part. [Trade-offs](../docs/frontier.md) shows when the fastest
+option and the cheapest one differ. Recheck the result with a lower yield.
+
+Try the [Workshop exercise](../docs/workshop-proof.md) to follow a single
+CC2 export from [stock and printer checks](../docs/printer-fit.md) through
+two different [outcomes](../docs/measurements.md). The exercise uses
+simulated records. You can [replay an attempt](../docs/attempt-replay.md)
+against its original path, [recall selected attempts](../docs/attempt-recall.md)
+or [evaluate elapsed time](../docs/eta.md) on later jobs you agree to include.
+All three views keep the original slicer forecast.
+
+### Material and purge
+
+Open **Logical tools → Purge & cost** in Inspect or Compare to see
+[which model layers use each tool](../docs/colour.md), follow change
+requests to source and trace the price of explicit advance. P1S shows
+conditional AMS actions and signed E with unresolved material history.
+The dialog can save a separate expanded JSON report.
 
 ### Ask Kessho and external agents
 
@@ -117,7 +146,11 @@ In `--compare` mode choose two regular, non-symlink G-code files up to
 tool **describe_comparison** takes no arguments. It returns a filtered
 summary of each export, estimate source lines and B minus A. Missing
 values remain null. Paths, free-form comments and G-code stay out of the
-result. The client cannot select another file through a tool call.
+result. The `insights` field matches the native `--insights` projection
+and includes phase locations, partial state and suppressed counts. The
+client cannot select another file through a tool call. Studio's read-only
+snapshot also exposes `comparison.preferences` for verified local pairs.
+It carries the selected priority, both decisions and matched recent runs.
 
 Neither mode can save, apply, slice or send to a printer. For accessibility clients
 already driving this window, window.kesshoAgent.snapshot() and
@@ -126,14 +159,12 @@ Do not grant agents general desktop control just to use this interface.
 
 ## Why this host
 
-The actual v0.0.23 file-based entry point failed a wasm32-wasip1 build on
-missing filesystem operations (including fstat, pread, close). That is not a
-claim that a pure reader cannot be ported. The toolkit's native UI needs a
-compatible wgpu-native v29 unavailable on the test host. A sandboxed Chrome
-spike supported local WebGL2 and passed a real two-job receipt through a
-Playwright binding with no server. Chose that route over a second analyzer or
-a permanently listening socket. Three.js (MIT) and Playwright (Apache-2.0)
-are pinned local rendering and automation dependencies only.
+Studio uses a sandboxed Chromium window and the native Blood CLI. A
+Playwright binding carries the receipt without a listening socket.
+Three.js (MIT) renders paths and Playwright (Apache-2.0) drives the window.
+The optional [offline Wasm reader](../docs/browser-wasm.md) runs the same
+receipt logic on byte buffers in a browser worker. It can download JSON
+for small inputs. Use Studio for slicing, linked views and saved projects.
 
 The bridge sends one or two immutable byte sequences to the native process
 through stdin, verifies returned SHA-256 identities, rule/schema and cardinality,
