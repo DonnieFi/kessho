@@ -1,0 +1,116 @@
+/* A Workshop record is independent of the inspection and preparation panes. */
+.workshopping {--rail:246px;--inspector:326px;--timeline:auto;min-width:0;min-height:0}
+.workshopping #project,.workshopping #examples {display:none}
+.workshopping #stage {background:radial-gradient(ellipse at 48% 45%,#242e3a,#10141a 92%);overflow:auto}
+.workshopping #rail .block,.workshopping #inspector .block {padding:18px 16px}
+.workshopping #rail .block:first-child {padding:18px 12px}
+.workshopping #rail .block:not(:has(select)),.workshopping #inspector .block {display:grid;gap:12px}
+.workshopping .block .eyebrow {margin-bottom:1px}
+.workshopping #rail .block:has(select) .eyebrow {margin-bottom:13px}
+.workshopping #rail .block:first-child:not(:has(select)) .eyebrow {margin:0}
+.workshopping .secondary {padding:0 12px;font-size:13px;height:36px;white-space:normal}
+.workshopping .deviceRow {height:82px}
+.workshopping #rail select {display:none}
+.workshopping .deviceRow .stack {gap:3px}
+.workshopping .deviceRow .stack code {color:var(--quiet);font-size:11px}
+.workshopping .deviceRow[aria-pressed=true] .stack code {color:#e0afa0}
+.workshopping .deviceLink {justify-self:start;color:var(--label);font-size:13px;padding:4px}
+.workshopEmpty {height:100%;min-height:250px;display:grid;justify-items:center;align-content:center;gap:16px;padding:20px;text-align:center}
+.workshopEmpty svg {color:var(--red)!important}
+.workshopEmpty p {max-width:400px}
+.workshopEmpty button svg {color:inherit!important}
+.workshopPlate {display:grid;grid-template-rows:auto minmax(170px,1fr) auto;height:100%;min-height:380px;
+  padding:24px 26px 18px;gap:10px}
+.deviceIdentity {display:grid;gap:5px;overflow-wrap:anywhere}
+.deviceIdentity h1 {font-size:clamp(22px,2vw,32px)}
+.deviceIdentity span:last-child {color:var(--label)}
+.workshopPlate .secondary {flex:none;align-self:start}
+.bedMap {height:100%;min-height:0;display:grid;place-items:center}
+.bedMap>svg {height:100%;width:100%;min-height:0;overflow:visible;filter:drop-shadow(0 16px 24px #0005)}
+.bedShape {fill:#1c3540;stroke:#87d6d2;stroke-width:1.7}
+.bedGrid {stroke:#81abb3;stroke-width:.85;opacity:.42}
+.bedWall {stroke:#a9c2d7;stroke-width:1.2;fill:none;opacity:.82;stroke-dasharray:5 4}
+.bedExclusion {fill:#d64e3b;stroke:#ffb294;stroke-width:2}
+.bedCross {stroke:#ffd3bf;stroke-width:1.5}
+.unknownPlate {display:grid;gap:10px;justify-items:center;text-align:center}
+.bedLegend {display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:14px 16px;background:#1a222c;
+ border:1px solid var(--line);border-radius:10px}
+.bedLegend .stack>* {white-space:normal;overflow-wrap:anywhere}
+.deviceTitle {display:flex;align-items:center;justify-content:space-between;gap:6px;padding:14px 16px;
+ border-bottom:1px solid var(--line);font-size:17px;letter-spacing:-.3px}
+.deviceTitle button:disabled,.workshopping button:disabled {opacity:.52}
+.deviceField {display:grid;grid-template-columns:minmax(72px,auto) 1fr;gap:2px 10px;align-items:baseline;
+ color:var(--label);font-size:13px}
+.deviceField b {text-align:right;color:var(--ink);overflow-wrap:anywhere}
+.deviceDate {font-size:11px;color:var(--quiet)}
+.deviceField .deviceDate {grid-column:1/-1;text-align:right}
+.workshopping #inspector select,.workshopping #rail select {border:1px solid var(--line);background:#20252d;border-radius:6px;padding:8px;font-size:13px}
+.workshopping summary,.deviceForm summary {cursor:pointer;font-weight:620}
+.workshopping details code,.workshopping details span {display:block;margin-top:6px}
+.feedPanel {display:grid;gap:11px;padding:16px 22px}
+.feedList {display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:5px;align-items:center}
+.feedList>* {scroll-snap-align:start}
+.feedNav {display:flex;gap:6px}
+.feedNav button {width:24px;height:22px;background:#252e37}
+.feedList>.hint {flex:none}
+.feedState {display:flex;align-items:center;gap:8px;flex:1 0 132px;max-width:240px;padding:7px 10px;
+ border:1px solid var(--line);background:#1e242d;border-radius:8px}
+.feedState .stack {gap:1px}
+.feedState .deviceDate {white-space:normal;line-height:1.15}
+dialog:has(.deviceForm) {width:min(650px,94vw);max-height:94vh}
+.deviceForm,.deviceForm details[open],.deviceRects {display:grid;gap:12px}
+.deviceForm label {margin:0;gap:6px;color:var(--label);font-size:13px}
+.deviceForm input,.deviceForm select {color:var(--ink);padding:8px 10px}
+.deviceForm :disabled {opacity:.52}
+.deviceForm details {background:#13181e;border-radius:8px;border:1px solid #2d3642;padding:12px}
+.deviceGrid,.deviceSize,.deviceRect {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.deviceSize {grid-template-columns:repeat(3,minmax(0,1fr))}
+.deviceRect {grid-template-columns:repeat(4,minmax(0,1fr)) 24px;align-items:end}
+.deviceRect button {height:36px}
+.deviceSave {position:sticky;bottom:0;background:var(--panel);display:flex;gap:12px;align-items:center;
+  justify-content:end;padding:10px 0 2px}
+.deviceSave .stack>* {white-space:normal;overflow:visible}
+.deviceForm .caution {margin-right:auto}
+@media(max-width:1190px) {
+  .workshopping {--rail:201px;--inspector:276px;--timeline:auto}
+  .workshopPlate {padding:16px 18px}
+  .workshopping #rail .block,.workshopping #inspector .block {padding:14px 12px}
+  .feedPanel {padding:10px 15px}
+  .deviceTitle {padding:12px;font-size:15px}
+}
+@media(max-width:960px) {
+  .canPrepare nav button:last-child {display:flex}
+  .canPrepare nav button {font-size:13px;padding-inline:6px}
+  .workshopping {--rail:180px;--inspector:240px}
+  .workshopping header {gap:8px;padding:0 10px}
+  .workshopping .deviceTitle {flex-wrap:wrap}
+  .workshopPlate {padding:12px}
+  .bedLegend {grid-template-columns:repeat(2,1fr);padding:10px}
+}
+@media(max-width:800px) {
+  .workshopping main {display:flex;flex-direction:column;overflow:auto}
+  .workshopping main>* {flex:none;border-bottom:1px solid var(--line)}
+  .workshopping #stage {height:405px}
+  .workshopping #rail {display:flex;align-items:start;flex-wrap:wrap}
+  .workshopping #rail select {display:block;width:100%}
+  .workshopping .deviceRow {display:none}
+  .workshopping #rail .block:not(:has(select)) .hint {display:none}
+  .workshopping #rail .block .eyebrow {margin-inline:0}
+  .workshopping #transport .feedPanel {padding:12px}
+  .workshopping #rail .block {flex:1}
+  .workshopping header .identity {display:none}
+  .workshopping nav button {font-size:12px;padding-inline:4px}
+  .workshopping #addDevice {padding:0 9px;font-size:13px}
+}
+@media(max-width:540px) {
+  .workshopping header {flex-wrap:wrap;align-items:center;justify-content:center;gap:5px}
+  .workshopping {--header:90px}
+  .workshopping nav {width:100%;justify-content:center;height:40px}
+  .workshopping #addDevice {height:32px}
+  .workshopping footer .divider,.workshopping footer>b {display:none}
+  .workshopping footer {padding:0 8px;font-size:11px}
+  .deviceGrid,.deviceSize,.deviceRect {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .deviceForm>.deviceGrid label:nth-child(2) {grid-area:2/1/3/-1}
+  .workshopping #transport .between {flex-wrap:wrap}
+  .deviceSave {flex-wrap:wrap}
+}

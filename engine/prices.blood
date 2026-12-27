@@ -1,5 +1,6 @@
 namespace kessho
 
+@derive(std.Json)
 pub struct Rate {
     pub tool: u64,
     pub currency: str,

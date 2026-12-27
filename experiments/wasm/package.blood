@@ -1,0 +1,9 @@
+Package {
+    name: "kessho"
+    toolchain: "0.0.23"
+    caps: []
+    ffi: Ffi {
+        symbols: ["kessho_report"]
+        common: Link { ld_flags: ["--export-memory"] }
+    }
+}

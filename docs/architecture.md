@@ -2,7 +2,7 @@
 
 **Status:** architectural intent and working source preview, not hardware validation.
 
-The implemented pipeline is **STL → one or two local slicers → plain G-code → native Blood analysis → viewer**. Existing exports enter directly at the analysis step. The [support matrix](../README.md#slicer-support) distinguishes import, slicing and export. External executables generate toolpaths. The local host checks their output before handing it to Blood.
+The implemented pipeline is **STL → local slicers → plain G-code → native Blood analysis → viewer**. Existing exports enter directly at the analysis step. The [support matrix](../README.md#slicer-support) distinguishes import, slicing and export. External executables generate toolpaths. The local host checks their output before handing it to Blood.
 
 A new workbench should be useful without buying a printer, signing in to a cloud service, or running an agent. The smallest part that can prove this is a reader for two exported jobs. Building a motion controller or another dashboard first would not answer the comparison question.
 
@@ -19,6 +19,8 @@ design revision ──┬── scenario A ── slicer export A ──┐
 physical attempt ── measured outcomes ── linked by exact slice, never inferred
 ```
 
+[Decision 002](control-boundaries.md) keeps local evidence and recorded observations separate from device control. It documents the approval and revalidation a future proposal would need.
+
 ## What must be Blood-native
 
 The offline library owns bounded parsing, typed events, machine state, accounting, uncertainty propagation and comparisons. The CLI supplies local file I/O and renders the result. No delegation of the actual analysis to another interpreter. Keep unknown dialect commands visible. Avoid tying the common event model to CC2 opcodes.
@@ -29,7 +31,7 @@ Preserve source spans and a way to resolve tool, feature, geometry and path orde
 
 ## What stays outside the engine
 
-- **Slicers.** The host fixes the input mesh, pose, target and allowed overrides before either engine runs. Matching fingerprints bind each artifact to its source. Only a complete, accepted pair enters comparison history. The [adapter matrix](slicer-comparison.md) lists versions and export capabilities. Upload and start remain outside the application.
+- **Slicers.** The host fixes the input mesh, pose, target and allowed overrides before each run. Matching fingerprints bind each artifact to its source. **Slice & compare** adds a pair to history only after both results pass. The [slicer matrix](matrix.md) keeps each successful result even if a later job fails. The [adapter matrix](slicer-comparison.md) lists versions and export capabilities. Upload and start remain outside the application.
 - **Workbench:** owns project history, scenario selection, visual editing and comparisons. A change to a mesh, pose, profile, slicer or output invalidates the corresponding current result without deleting history.
 - **Workshop:** owns equipment, spool identity, inventory and calibration. A logical tool, a CANVAS tray and a spool are independent identities. A stale reading is not an available spool.
 - **Optional consumers:** Local tools can read structured results. No model-generated G-code, printer credentials in receipts or authority to print. No device access, dispatch or flashing in the first proof.

@@ -3,6 +3,8 @@ import { $, box, button, dialog, duration, el, glyph, iconButton, letter, mm, mo
 import { current, declarations, layer, layerLabel, transitions, valid } from './projection.js'
 import { selectionLabel } from './timeline.js'
 import { printers } from './imports.js'
+import { reviewButton } from './review-dialog.js'
+import { colourButton } from './colour.js'
 
 export function rail(s) {
   const d = s.docs[s.active]
@@ -13,12 +15,13 @@ export function rail(s) {
       tag, span('', 'Add export ' + letter(i)), glyph('plus'))
     const j = doc.job
     const single=valid(doc) && !doc.sample && (doc.positive || j.tools.length===1 && j.changes===0)
-    const sub = valid(doc) ? (doc.sample ? 'Synthetic' : j.layers.length + ' layers') + ' · ' +
+    const layers=j.layers.length+(j.layers.length===1?' layer':' layers')
+    const sub = valid(doc) ? (doc.sample ? 'Synthetic' : layers) + ' · ' +
       (single && j.declared_s!=null ? 'est. '+duration(j.declared_s) :
         j.changes_known ? j.changes + (j.changes === 1 ? ' change' : ' changes') : 'unknown') : 'Unsupported'
     return button('Inspect ' + letter(i) + ' · ' + doc.name, () => s.activate(i),
       { class: 'scenario', 'aria-pressed': s.active === i, 'data-side': i },
-      tag, box('stack', text(doc.name), span('', s.inputs[i]?.plan&&valid(doc)?j.layers.length+' layers · PLA':sub)), s.active === i ? glyph('check',15) : null)
+      tag, box('stack', text(doc.name), span('', s.inputs[i]?.plan&&valid(doc)?layers+' · PLA':sub)), s.active === i ? glyph('check',15) : null)
   })
   const blocks = [section(box('between', 'Scenarios', iconButton('plus', 'Open exports', () => s.open())), cards)]
   if (!d) return [...blocks, section('Build plate', box('muted', 'No exports selected.')),
@@ -59,7 +62,7 @@ export function rail(s) {
     if (compact) return box('row compact', span('with-icon', glyph(icon), label), button(title, detail, attrs, display))
     return box('field', span('', label), button(title, detail, attrs, glyph(icon), span('', display), glyph('down', 14)))
   }
-  const plate = section('Build plate', box('tree', glyph('layers'), 'Plate · ' + letter(s.active), span('grow'), replace),
+  const plate = section(box('between','Build plate',reviewButton(s)), box('tree', glyph('layers'), 'Plate · ' + letter(s.active), span('grow'), replace),
     box('indented', glyph('cube'), select('Visible region', d.scope, available, s.scope)),
     button('Review input identity', s.info, { class: 'row compact' }, span('', 'SHA-256'), mono(j.sha256.slice(0,12))))
   const setupBlock = section(box('between', 'Print setup',
@@ -68,7 +71,7 @@ export function rail(s) {
     setup(s.inputs[s.active]?.plan?'Base preset':'Profile', 'print_settings_id', 'file'),
     s.inputs[s.active]?.plan ? row('Layer override',s.inputs[s.active].plan.layer.toFixed(2)+' mm') : null,
     setup('Nozzle', 'nozzle_diameter', 'nozzle', true))
-  const material = section('Logical tools', j.tools.length ? j.tools.map(t =>
+  const material = section(box('between', 'Logical tools', colourButton(s)), j.tools.length ? j.tools.map(t =>
     button('Review ' + tool(t.id), s.ledger, { class: 'tool-row' }, glyph('spool'),
       text(tool(t.id)), span('grow'), span('', t.debt_known ? mm(t.advance_nm, 2) : 'Unknown'))) : d.positive?'Tool unresolved':'No active tool',
     span('hint', d.positive?'Positive E paths · deposition unknown.':j.advances_known ? 'Explicit advances, not spool usage.' : 'Supported terms only · incomplete.'))
@@ -128,10 +131,12 @@ function detail(s,d) {
     title = e.feature
     sub = e.advance_nm > 0 ? 'Selected path' : 'Motion · no known advance'
     if (d.positive) rows.push(row('Signed E command',mm(e.e_nm,6)))
+    if (e.flush_line) rows.push(button('View flush marker', () => s.source(s.active,e.flush_line),
+      { class: 'row branch' }, span('', e.advance_nm > 0 ? 'Flush marker · included once' : 'Flush marker'), mono('L' + e.flush_line)))
     if (e.arc) rows.push(row('XY arc', (e.arc.sweep_rad<0?'G2 · CW':'G3 · CCW')+
       ' · '+(Math.abs(e.arc.sweep_rad)*180/Math.PI).toFixed(2)+'°'))
     icon = 'wave'
-    rows.push(row('Fresh E', mm(e.advance_nm, 5)), row('Recovered', mm(e.recovered_nm, 5)),
+    rows.push(row('Fresh E', mm(e.advance_nm, 6)), row('Recovered', mm(e.recovered_nm, 6)),
       row('Tool', tool(e.tool)))
   } else if (p.type === 'selection') {
     title = (e.previous == null ? '' : tool(e.previous) + ' → ') + tool(e.target)
@@ -222,14 +227,29 @@ export function events(s) {
 }
 
 export function warnings(s) {
-  const d = s.docs[s.active]
-  const j = d.job
-  dialog('Findings · ' + letter(s.active), box('hint', j.state + ' · ' + j.suppressed + ' suppressed'),
-    box('list', j.issues.length ? j.issues.map(e => button(e.code + ' line ' + e.line, () => {
-      $('dialog').close(); s.select(s.active, 'issue', e)
-    }, { 'data-line': e.line }, mono(e.line ? 'L' + e.line : 'File'),
-    box('stack', text(e.code + (e.command ? ' · ' + e.command : '')), span('', 'Affects ' + e.affects)))) :
-    'No reported issues. This is not a safety or printability check.'))
+  const j=s.docs[s.active].job
+  const summary=s.insights?.jobs[s.active]
+  const list=box('list')
+  const phases=['startup','model','shutdown','unclassified']
+  const controls=summary?box('findingScope',
+    select('Finding phase','all',[['all','All recorded findings'],...phases.map(key=>
+      [key,key[0].toUpperCase()+key.slice(1)+' · '+summary.findings.filter(f=>f.phase===key).length])],show),
+    box('hint','Locations follow supported markers. Effects can persist across phases. Suppressed findings have no known location.')):null
+  function show(phase) {
+    const buttons=j.issues.flatMap((e,i)=>{
+      const place=summary?.findings[i]?.phase??'unclassified'
+      if (phase!=='all' && phase!==place) return []
+      return [button(e.code+' line '+e.line,()=>{
+        $('dialog').close();s.select(s.active,'issue',e)
+      },{'data-line':e.line,'data-phase':place},mono(e.line?'L'+e.line:'File'),
+      box('stack',text(e.code+(e.command?' · '+e.command:'')),
+        span('',e.severity+' · '+place),span('','Affects '+e.affects)))]
+    })
+    list.replaceChildren(...(buttons.length?buttons:['No recorded findings in this view. Coverage can still be incomplete.']))
+    list.scrollTop=0
+  }
+  show('all')
+  dialog('Findings · '+letter(s.active),box('hint',j.state+' · '+j.suppressed+' suppressed'),controls,list)
 }
 
 export function ledger(s) {

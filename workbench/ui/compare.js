@@ -4,6 +4,10 @@ import { current, choose, layer, layerLabel, transitions, declarations, home } f
 import { codeBlock } from './panels.js'
 import { markers, selectionLabel } from './timeline.js'
 import { pathDiff } from './path-diff.js'
+import { scenarioButton } from './scenarios.js'
+import { showInsights } from './insights.js'
+import { alignment } from './priorities.js'
+import { adapters, printerNames } from './adapters.js'
 
 const explicit = 'Derived from resolved positive E after per-tool recovery; not the whole job.'
 const request = 'Requested in selection commands. Never add this length to explicit E.'
@@ -109,6 +113,7 @@ function all(s) {
   const c = s.report.comparison
   dialog('All differences · B − A', box('hint', c.profiles + ' · ' + c.link_rule),
     Object.keys(fields).map(key => entry(s,key)), box('hint', verdict(s)),
+    insightButton(s,s.sliceComparison?.()),
     button('View profile evidence', () => profiles(s), { class: 'secondary' }))
 }
 
@@ -124,6 +129,38 @@ const settingFields={
   nozzleDiameter:'Nozzle · mm',bedType:'Plate',gcodeFlavor:'G-code flavor'
 }
 
+function nativeGaps(s) {
+  const {scope,sides,counts}=s.adapterComparison
+  const names={source:'source mesh',pose:'pose',printer:'printer',requested:'requested settings'}
+  const factors=Object.keys(names).filter(k=>!scope[k]).map(k=>names[k])
+  const summary=factors.length?'Different '+factors.join(', ')+'.':
+    'Same source mesh, pose, printer and requested settings. Native defaults can still differ.'
+  const label=(side,i)=>{
+    const [slicer,printer]=side.target.split('-')
+    const engine=adapters.find(a=>a.id===slicer)
+    return letter(i)+' · '+printerNames[printer]+' · '+engine.name+' '+(side.version??'Unknown build')
+  }
+  const status=side=>side.profile==='ini'?'Ender-3 INI · selected settings only':
+    side.profile==='unavailable'?'Native inputs unavailable':
+    (side.profile==='historical'?'Historical':'Verified')+' inputs · '+
+      (side.originals?'original files available':'inheritance unavailable')
+  const row=(title,n)=>el('tr',{},el('th',{scope:'row'},title),
+    ...['onlyA','changed','onlyB','equal'].map(key=>el('td',{class:n?.[key]&&key!=='equal'?'gap':''},n?.[key]??'—')))
+  const group=(key,title)=>['machine','process','filament'].map(k=>row(title+' · '+k,counts[key][k]))
+  dialog('Native profile gaps',box('hint',summary),
+    ...sides.map((side,i)=>box('hint',text(label(side,i)),el('br'),status(side),
+      mono(' · '+s.docs[i].job.sha256.slice(0,12)))),
+    counts?el('table',{class:'adapterGaps'},el('thead',{},el('tr',{},
+      ...['Native fields','A only','Changed','B only','Equal'].map(title=>el('th',{},title)))),
+      el('tbody',{},...group('inherited','Inherited'),...group('defaults','Stock'),row('Studio overrides',counts.overlays),
+        ...group('sent','Sent'),row('Resolved by slicer',counts.effective))):
+      el('p',{},'A full comparison needs the native machine, process and filament inputs for both slices.'),
+    box('hint','Each row compares top-level keys at one stage. Changed means the same key has different JSON values. '+
+      'Counts include metadata and scripts. Do not add rows. A dash means unavailable. Matching fields do not establish identical behavior.'),
+    button('View profile evidence',()=>profiles(s),{class:'secondary'}))
+}
+const nativeButton=s=>s.adapterComparison?button('Native profile gaps',()=>nativeGaps(s),{class:'secondary'}):null
+
 function effectiveSettings(s) {
   const format=v=>v==null?'Unknown':Array.isArray(v)?v.join(' / '):typeof v==='boolean'?v?'On':'Off':String(v)
   const rows=Object.entries(settingFields).flatMap(([key,label])=>{
@@ -131,10 +168,12 @@ function effectiveSettings(s) {
     if (values.every(v=>v==null)) return []
     const [a,b]=values.map(format)
     const different=a!==b&&values.every(v=>v!=null)
-    return [box('settingsRow'+(different?' changed':''),span('',label),text(a),text(b))]
+    return [box('settingsRow'+(different?' changed':values.some(v=>v==null)?' missing':''),span('',label),text(a),text(b))]
   })
-  rows.sort((x,y)=>Number(y.classList.contains('changed'))-Number(x.classList.contains('changed')))
+  const priority=r=>r.classList.contains('changed')?2:r.classList.contains('missing')?1:0
+  rows.sort((x,y)=>priority(y)-priority(x))
   dialog('Slicer settings',box('hint','Selected values from the resolved presets. Differences appear first. Load and unload allowances are profile inputs, not measured times. A single setting cannot explain the entire difference.'),
+    nativeButton(s),
     box('settingsRow',text('Setting'),s.inputs.map((f,i)=>text(letter(i)+' · '+(f.target?.slicerName??'PrusaSlicer')))),rows,
     button('View profile evidence',()=>profiles(s),{class:'secondary'}))
 }
@@ -174,7 +213,7 @@ function profiles(s) {
   const c = s.report.comparison
   const pair=s.sliceComparison?.()
   dialog('Comparison scope', text(c.profiles),
-    declarationsButton(s),
+    declarationsButton(s),nativeButton(s),
     pair?box('stack',text(scopeNote(pair)),mono('STL SHA-256 '+s.inputs[0].modelSha),
       ...s.inputs.map(({target,plan},i)=>box('stack',
         text(letter(i)+' · '+(target?target.printerName+' · '+target.slicerName+' '+target.version:
@@ -354,6 +393,15 @@ function bridgeControls(s) {
     span('hint','Each jump follows a feature marker. One marker may cover multiple passes.')):null
 }
 
+function insightButton(s,pair) {
+  if (!s.insights?.comparison || !s.token) return null
+  const settings=pair && s.inputs.some(f=>f.settings)?()=>effectiveSettings(s):
+    s.docs.some(d=>d.job.facts.some(f=>declaredKeys.includes(f.key)))?()=>declaredSettings(s):null
+  return button('Compare priorities',()=>showInsights(s,s.sliceComparison?.(),{labels:settingFields,settings,
+    profiles:()=>profiles(s),overlay:()=>pathDiff(s,pair)}),{class:'secondary insightOpen'},
+    glyph('compare',16),'Compare priorities')
+}
+
 function estimateRows(s,pair) {
   const c=s.report.comparison
   const values=(name,key,items,click)=>button('Explain '+name,click,{class:'estimateRow','data-metric':key},
@@ -361,14 +409,20 @@ function estimateRows(s,pair) {
   const counts=s.docs.map(d=>d.job.layers.length)
   const diff=counts[1]-counts[0]
   const countDelta=counts.every(Boolean)?(diff>0?'+':'')+String(diff).replace('-','−'):'Unknown'
+  const saved=s.inputs.every(f=>f.scenario&&f.archived)
   return section('Slice comparison',
+    saved?button('Explain saved plans',()=>s.savedPlanEvidence({
+      time:()=>evidence(s,'declared_s'),mass:()=>evidence(s,'declared_micro_g'),
+      settings:()=>effectiveSettings(s),layers:()=>layerEvidence(s)}),{class:'secondary'},
+      glyph('branch'),'Explain saved plans'):null,
     box('estimateKeys',text('A'),text('B'),text('B − A')),
     ...['declared_s','declared_micro_g'].map(k=>values(fields[k][0],k,
       [...s.docs.map(d=>metric(d.job,k)),metric(c,k,true)],()=>evidence(s,k))),
     values('Layer markers','layers',[...counts.map(n=>n||'Unknown'),countDelta],()=>layerEvidence(s)),
-    box('hint',pair?.a.target?text([ ...new Set([pair.a.target.printerName,pair.b.target.printerName]) ].join(' / ')+' · '):null,scopeNote(pair)),
+    box('hint',pair?.a.target?text([ ...new Set([pair.a.target.printerName,pair.b.target.printerName]) ].join(' / ')+' · '):null,saved&&!pair?'Historical plans. Check source and setup differences before comparing.':scopeNote(pair)),
     box('hint','Time and mass are slicer estimates. Profile defaults can affect both.'),
-    pair?.samePose && pair.a.target?.buildMm && pair.a.target.printer===pair.b.target?.printer?
+    insightButton(s,pair),
+    !alignment(pair)?
       button('Overlay layer paths',()=>pathDiff(s,pair),{class:'secondary traceOpen'},glyph('compare',16),'Overlay layer paths'):null,
     pair && s.inputs.some(f=>f.settings)?button('Compare slicer settings',()=>effectiveSettings(s),
       {class:'review'},glyph('settings',15),'Compare slicer settings',glyph('down',13)):declarationsButton(s),
@@ -378,7 +432,7 @@ function estimateRows(s,pair) {
     s.docs.some(d=>d.job.state==='partial')?
       button('Review partial analysis',()=>{s.activate(s.docs.findIndex(d=>d.job.state==='partial'));s.warnings()},{class:'review caution'},glyph('warning',15),
         'Partial analysis · review issues'):null,
-    pair?button('Ask about this comparison',s.askComparison,{class:'secondary expand comparisonAsk'},
+    pair&&!saved?button('Ask about this comparison',s.askComparison,{class:'secondary expand comparisonAsk'},
       glyph('spark',15),'Ask about this comparison'):null)
 }
 
@@ -396,6 +450,7 @@ export function differencePanel(s) {
     { class: 'headline', 'data-metric': 'changes' }, text(metric(c,'changes',true)),
     span('', c.changes == null ? '' : 'tool changes')),
     button('Profile comparison', () => profiles(s), { class: 'review' }, c.profiles, glyph('down',14)),
+    scenarioButton(s),
     estimates?null:box('hint', c.changes == null ? 'Not resolved · inspect branch assumptions.' :
       'No geometric or layer alignment inferred.'))
   const keys=estimates?['advance_nm','priced','measured_g']:

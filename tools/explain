@@ -1,0 +1,11 @@
+#!/usr/bin/python3 -ISB
+"""Render a redacted local example from one JSON document on stdin."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations"))
+from explanations import respond
+
+code, body = respond(sys.argv[1:], sys.stdin.buffer)
+sys.stdout.buffer.write(body)
+sys.exit(code)

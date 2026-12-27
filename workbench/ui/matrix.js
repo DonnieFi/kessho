@@ -32,13 +32,18 @@ export function lineup(plan, size, targets, options) {
 
 export const samePose=(a,b)=>a.scale===b.scale && same(a.rotation,b.rotation)
 
+export function matches(r,plan,target,edition,handoff=null) {
+  const paintMatches=handoff?r.handoff?.revision===handoff.revision&&r.handoff.swap===handoff.swap:!r.handoff
+  return paintMatches&&!r.stale&&r.target===target&&(r.edition??null)===(edition??null)&&same(r.plan,plan)
+}
+
 // Count replacements toward the window so even repeated pairs cannot leave
 // stale links to evicted host artifacts. The UI stores only compact facts
 // and G-code. Full receipts are loaded for the one or two selected rows.
 export function recent(previous, entries) {
   const last=entries.at(-1).number
   return [...entries,...previous.filter(r=>r.number>last-historyLimit &&
-    (r.stale || !entries.some(e=>r.target===e.target && same(r.plan,e.plan))))]
+    !entries.some(e=>matches(r,e.plan,e.target,e.edition,e.handoff)))]
 }
 
 export function ordered(rows, key) {

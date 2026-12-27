@@ -1,0 +1,64 @@
+.scenarioLaunch {display:grid;grid-template-columns:1.4fr 1fr;gap:6px}
+.scenarioLaunch .scenarioOpen {padding:0 5px;gap:4px}
+dialog:has(.frontierBody) {width:min(920px,96vw);max-height:95dvh;padding:18px 22px}
+dialog:has(.frontierBody) .dialog-head {margin-bottom:12px}
+.frontierBody,.frontierNote,.frontierVerdict,.frontierReasons {display:grid;gap:10px;align-content:start;overflow-wrap:anywhere}
+.frontierBody .hint {font-size:13px;line-height:1.4}
+.frontierBody label {margin:0;gap:4px;font-size:13px}
+.frontierBody :is(input[type=number],select) {padding:7px 8px;font-size:13px}
+.frontierBody input[type=checkbox] {accent-color:var(--mint);width:16px;height:16px}
+.frontierCheck,.frontierActions,.frontierScope {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.frontierCheck input {flex:none}
+.frontierActions {align-items:flex-end}
+.frontierActions>.hint {align-self:center}
+.frontierActions button,.frontierVerdict button,.frontierBody>button {height:34px;padding:0 12px;font-size:13px}
+.frontierActions label {flex:1;min-width:185px;max-width:265px}
+.frontierScope {gap:6px 20px}
+.frontierNote,.frontierVerdict,.frontierReview {background:var(--surface);border-radius:8px;padding:12px 14px;gap:5px}
+.frontierNote .frontierActions {margin-top:6px}
+.frontierVerdict {border-left:3px solid var(--amber)}
+.frontierVerdict.picked {border-color:var(--mint)}
+.frontierVerdict .between {flex-wrap:wrap}
+.frontierVerdict .between b {color:var(--mint);font-size:16px}
+.frontierTable {border-collapse:collapse;width:100%;table-layout:fixed;font-size:13px;font-variant-numeric:tabular-nums}
+.frontierTable th,.frontierTable td {padding:8px 6px;text-align:left;border-bottom:1px solid var(--line)}
+.frontierTable th {font-weight:600}
+.frontierTable th:first-child {width:29%}
+.frontierTable th:last-child {width:18%}
+.frontierTable thead,.frontierTable .absent {color:var(--label)}
+.frontierTable .priority {color:var(--mint)}
+.frontierTable .recommended {background:#173331}
+.frontierTable .hint {display:block;font-size:12px;font-weight:450}
+.frontierTable .frontierLink {display:grid;justify-content:start;justify-items:start;white-space:normal;gap:3px}
+.frontierLink b,.frontierBody summary {color:var(--mint);cursor:pointer}
+.frontierReasons {gap:5px}
+.frontierReasons .hint {color:var(--amber)}
+.frontierBody .frontierStatus {font-size:13px;color:var(--mint)}
+.frontierStatus:empty {display:none}
+.frontierBody details>*+* {margin-top:8px}
+.frontierReview,.frontierRates {display:grid;gap:12px;align-items:center;grid-template-columns:1.5fr 1.2fr 1fr .65fr}
+.frontierRates {grid-template-columns:repeat(3,1fr)}
+.frontierReview .hint {margin-top:4px}
+.frontierLines {display:grid;overflow:auto;position:relative;max-height:55dvh}
+.frontierLines>div {display:grid;grid-template-columns:65px 1fr;padding:6px 8px;gap:8px}
+.frontierLines code {white-space:pre-wrap}
+.frontierLines .selected {background:#173331}
+.frontierLines .selected code {color:var(--mint)}
+@media(max-height:580px) {
+  dialog:has(.frontierBody) {padding:12px 16px}
+  dialog:has(.frontierBody) .dialog-head {margin-bottom:6px}
+  .frontierBody {gap:7px}
+  .frontierBody .hint {font-size:12px}
+  .frontierVerdict,.frontierReview,.frontierNote {padding:7px 10px;gap:4px}
+  .frontierActions button,.frontierVerdict button {height:30px}
+  .frontierTable th,.frontierTable td {padding:5px 4px}
+}
+@media(max-width:700px) {
+  dialog:has(.frontierBody) {padding:12px}
+  .frontierReview {grid-template-columns:1fr 1fr}
+  .frontierRates {grid-template-columns:1fr}
+  .frontierTable th,.frontierTable td {padding:5px 3px;font-size:12px}
+  .frontierTable .hint {font-size:11px}
+  .frontierTable th:first-child {width:23%}
+  .frontierActions label {max-width:none}
+}

@@ -82,9 +82,9 @@ function side(job) {
 async function comparison(server,paths) {
   if (paths.length!==2 || !paths.every(path=>/\.gcode$/i.test(path))) throw Error('Invalid pair.')
   const inputs=await Promise.all(paths.map(async path=>(await original(path,exportBytes)).toString('base64')))
-  const {jobs,comparison:delta}=await session('.').analyze({inputs}, result=>result.report)
+  const {report:{jobs,comparison:delta},insights}=await session('.',{withInsights:true}).analyze({inputs},result=>result)
   const [a,b]=jobs.map(side)
-  const data={schema:'kessho.comparison/1',a,b,direction:'B - A',
+  const data={schema:'kessho.comparison/1',a,b,direction:'B - A',insights,
     declaredSeconds:delta.declared_s,
     declaredGrams:delta.declared_micro_g==null?null:delta.declared_micro_g/1e6,
     caveat:'Slicer estimates only. Imported files do not establish matching geometry, settings, quality or measured outcomes.'}

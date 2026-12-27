@@ -66,8 +66,83 @@ in isolation. Both checks passed three repeats with the original limits.
 See [timing methodology](view-budget.md)
 for what these synthetic checks measure.
 
+### Studio 0.1.0 previews 2 and 3
+
+[Preview 2](https://github.com/DonnieFi/kessho/releases/tag/v0.1.0-preview.2)
+introduced the [same-pose slicer pairs](slicer-comparison.md) for CC2 and
+P1S. [Preview 3](https://github.com/DonnieFi/kessho/releases/tag/v0.1.0-preview.3)
+added the matrix, saved revisions, larger exports and qualified P1S curves.
+Its local release checks passed 115 native tests, nine [Tear properties](#generated-invariants)
+and six [performance checks](view-budget.md). The 90 distinct workbench
+cases comprised 81 regular passes, five installed-engine passes and four
+preset cases that skipped on the host and passed on Debian 13. The reference
+pair reproduced preview 2’s JSON and text reports byte for byte.
+
+#### What a partial report can mean
+
+We checked the saved [12 flat Vortex exports](matrix.md#example-from-vortex-42)
+and four more at 160% scale. All 16 reports were partial. We matched the
+recorded unsupported arcs to the original G-code lines and the surrounding
+slicer comments.
+
+| Exports | Unsupported arcs listed per report | Where the listed arcs occurred |
+| --- | ---: | --- |
+| 8 CC2 | 1 | End routine |
+| 8 P1S | 8 | Nozzle wipe during startup |
+
+These counts cover the reported warnings in this sample. All eight P1S
+reports also had suppressed findings. A routine label alone cannot establish
+that later moves are fully resolved. An unknown state can persist into the
+model. The P1S exports still leave channel history and fresh material use
+unknown. No physical print was measured.
+
 The sections below retain the development experiments and their original
 scope, not a claim that every checkout will reproduce the timings.
+
+## Workshop and comparison checks
+
+Run the regular tests from [setup](setup.md) first. With the CC2 and P1S
+engines installed and the original [Vortex model](setup.md#reproduce-the-vortex-demo)
+generated, these commands work offline without the private badge pair.
+
+```sh
+tools/install-slicers --check
+KESSHO_TEST_SLICERS=1 tools/check-workbench
+node workbench/verify-adapters.mjs --native
+node workbench/verify-scenarios.mjs --native
+node workbench/verify-frontier.mjs --native
+node workbench/verify-workshop.mjs
+```
+
+| Check | What it demonstrates | What stays uncertain |
+| --- | --- | --- |
+| [Adapters](slicer-comparison.md#adapter-support) | Two slicers on each of the CC2 and P1S, with both pairs reopened | Unexposed settings, hidden routines and machine readiness |
+| [Batch](scenarios.md) | One Vortex at 1,130 s or two at 2,132 s. Two good units save 64 s per unit against the single plate. One good unit adds 1,002 s. | Actual success rate, quality, labour and hidden waste |
+| [Trade-offs](frontier.md) | The quickest option per unit at full yield differs from the one with the lowest explicit filament cost. Additional charges can change the ranking. | Appearance, support removal and actual machine costs |
+| [Workshop](workshop-proof.md) | One real export, simulated stock and two simulated attempts. The original prediction survives both. | Live tray state, measured mass and actual timing accuracy |
+
+For another printer, slice for that target before comparing the result.
+Keep generated jobs and local study records private. The [painted project
+check](painted-handoff.md) needs the separate source volumes. The reviewed
+paired proof below needs the original exports and independent annotations.
+None of these checks measures owner comprehension.
+
+### Optional browser and desktop checks
+
+The main suite tests the reader and the desktop version switch. It can
+pass while a separate compiler target or installer still fails. Run these
+checks after installing the corresponding local dependencies.
+
+- [Offline Wasm](browser-wasm.md) uses `tools/check-wasm`. Its separate
+  [Tear property](../experiments/wasm/reader.tear.test.mjs) uses seed
+  `4895` for 128 native versus Wasm comparisons. The browser check compares
+  the downloaded JSON bytes and exercises size limits and cancellation.
+  For a private repeat with the sealed exports, run `tools/check-wasm "$PAIR"`.
+- [Desktop lifecycle](desktop.md#repeat-the-checks) uses
+  `node --test tests/desktop.test.mjs` on Linux. Check the preflight,
+  signed history, backup and recovery, rollback and removal. Provide both
+  input paths for the existing-export test. A generated pair, an isolated
+  userspace and a physical install on another machine give different evidence.
 
 ## Selection model
 
@@ -110,8 +185,7 @@ no prior channel is known, so the new channel cannot safely assert clean
 recovery. See `engine/invariants_tests.blood`.
 
 Run `tools/check` on each PR to exercise the Anomaly Tear properties.
-The nine properties below specify 1,568 generated cases and five fixed
-examples. Browser tests cover GPU rendering separately.
+The table lists generated runs per property. The source also contains fixed examples. Browser tests cover GPU rendering separately.
 
 | Check | Seed | Generated cases | Invariant |
 | --- | ---: | ---: | --- |
@@ -124,6 +198,49 @@ examples. Browser tests cover GPU rendering separately.
 | [P1S curves](../tests/p1s.tear.test.mjs) | 2917 | 96 | A resolved turn has one source event and one E term. |
 | [Projects](../tests/projects.tear.test.mjs) | 4311 | 256 | Changed input, profile, build or override invalidates the matching setup. |
 | [Matrix](../tests/matrix.tear.test.mjs) | 6027 | 256 | Every row keeps the pose and the active history keeps the latest result per setup. |
+| [Design import](../tests/design.tear.test.mjs) | 3371 | 512 | Inspect colours and coordinates without confusing identical geometry from different files. |
+| [Compare priorities](../tests/insights.tear.test.mjs) | 4089 | 128 | Check aligned choices, ties and abstention with phase and source evidence. |
+| [Colour evidence](../tests/colour.tear.test.mjs) | 4206 | 128 | Remapping and directional flush partition new advance exactly once. |
+| [Preset inheritance](../tests/presets.tear.test.mjs) | 4417 | 256 | Retain native inheritance and unknown settings without execution. |
+| [Transfer](../tests/presets.tear.test.mjs) | 4418 | 256 | Only selected compatible process choices cross a preset boundary. |
+| [Device history](../tests/devices.tear.test.mjs) | 43001 | 256 | Preserve independently dated observations and invalidate affected hardware and firmware checks. |
+| [Plate limits](../tests/devices.tear.test.mjs) | 43002 | 256 | Test exclusion boundaries against known dimensions without rounding. |
+| [Orientations](../tests/orientations.tear.test.mjs) | 8033 | 256 | Keep scaled volume and contact area across all six poses. Include tangencies at CC2 and P1S exclusions. |
+| [Adapter routes](../tests/adapters.tear.test.mjs) | 4501 | 256 | Permit only reviewed builds and printer pairs. Keep device actions unavailable. |
+| [Setting counts](../tests/adapters.tear.test.mjs) | 4502 | 256 | Partition every native key once, respect A/B order and keep private values local. |
+| [Parametric fit](../tests/fit.tear.test.mjs) | 7307 | 256 | Preserve the closed slot mesh and change only the reviewed fit dimension. |
+| [Centreline review](../tests/path-review.tear.test.mjs) | 4701 | 512 | Compare segment and exclusion intersections in both directions with an independent integer predicate. |
+| [Spool balance](../tests/spools.tear.test.mjs) | 44021 | 256 | Keep tare, measured stock, reservations and unique usage events distinct on retry. |
+| [Spoolman snapshot](../tests/spools.tear.test.mjs) | 44022 | 256 | Preserve same-colour lots and surface uncertain or missing weights. |
+| [Nozzle replacement](../tests/machine-history.tear.test.mjs) | 43041 | 256 | Retire the previous run, including an identical nozzle swap. |
+| [Machine history export](../tests/machine-history.tear.test.mjs) | 43042 | 256 | Omit device IDs, private notes and entry dates from a shared summary. |
+| [Two-volume handoff](../tests/paint.tear.test.mjs) | 7838 | 256 | Preserve build order and logical assignments, rejecting changed corners or a stale revision. |
+| [CANVAS replay](../tests/recordings.tear.test.mjs) | 80107 | 72 | Expire recorded state and discard samples across reconnects and loss. |
+| [Preparation identity](../tests/preparation.tear.test.mjs) | 8303 | 48 | Reject a changed revision or a substituted or reordered input before attaching evidence. |
+| [Read-only explanations](../tests/explanations.tear.test.mjs) | 80444 | 48 | Keep comments, private fields and invented capabilities outside the selected view. |
+| [Saved plan selection](../tests/revisions.tear.test.mjs) | 7306 | 256 | Prefer different files across branches, including histories with repeated entries. |
+| [Changed factors](../tests/revisions.tear.test.mjs) | 73061 | 256 | Swapping A and B preserves the set of changed requests and assignments. |
+| [Mapped stock](../tests/mapping.tear.test.mjs) | 5031 | 300 | Compare per-tool milligrams against current, unreserved lower bounds without changing inventory. |
+| [Feed identity](../tests/mapping.tear.test.mjs) | 5032 | 200 | Preserve stale and uncertain states when a lot, tray or spool changes. |
+| [Attempt clock](../tests/measurements.tear.test.mjs) | 44041 | 256 | Keep pause coverage and source boundaries explicit when deriving active time. |
+| [Recorded weight](../tests/measurements.tear.test.mjs) | 44042 | 256 | Respect scale resolution, retain unknowns and omit identifying text. |
+| [Replay ranges](../tests/attempt-replay.tear.test.mjs) | 4461 | 256 | Cover each line once, preserving original endpoints and gaps across skipped paths. |
+| [Batch stock](../tests/fleet.tear.test.mjs) | 50501 | 300 | Repeat demand per plate while keeping available stock and prior holds separate. |
+| [Plate exclusions](../tests/fleet.tear.test.mjs) | 50502 | 300 | Treat touching an exclusion as a conflict and unreviewed limits as unknown. |
+| [Material price](../tests/fleet.tear.test.mjs) | 50503 | 250 | Round from the original demand for each quantity on a single spool. |
+| [Batch differences](../tests/scenarios.tear.test.mjs) | 4421 | 128 | Preserve total plate comparisons and account for each side’s assumed good-unit count. |
+| [Unit comparability](../tests/scenarios.tear.test.mjs) | 8644 | 96 | Withhold unit differences without a denominator or equivalent output. |
+| [Trade-off ranking](../tests/frontier.tear.test.mjs) | 1066 | 96 | Preserve non-dominated choices on common criteria without rewarding missing evidence. |
+| [Optional charges](../tests/frontier.tear.test.mjs) | 1086 | 64 | Count time charges once and withhold totals when material cost is missing. |
+| [Shared reference](../tests/frontier.tear.test.mjs) | 4067 | 48 | Disputed orientations for the same reference cannot supply ranked proposals across studies. |
+| [Held-out attempts](../tests/eta.tear.test.mjs) | 44051 | 256 | Changing held-out observations cannot change the training fit, forecast or baseline. |
+| [Time and identity](../tests/eta.tear.test.mjs) | 44052 | 256 | Exclude late observations and shared model, mesh, G-code and receipt identities from training. |
+| [Late entries](../tests/eta.tear.test.mjs) | 44053 | 256 | Discard late timing conflicts before comparing overlapping training jobs. |
+| [Holdout boundaries](../tests/eta.tear.test.mjs) | 44054 | 256 | Preserve reserved identities and training boundaries when held-out jobs overlap. |
+| [Recall eligibility](../tests/recall.tear.test.mjs) | 40701 | 300 | Hardware, calibration, geometry and stock mismatches cannot compensate for one another. |
+| [Recall references](../tests/recall.tear.test.mjs) | 40702 | 350 | Include fit interval endpoints and preserve the link through ordering and redaction. |
+| [Recall evidence](../tests/recall.tear.test.mjs) | 40703 | 256 | Reject contradictory dates, hardware and identifiers independently of ETA consent. |
+| [Desktop rollback](../tests/desktop.tear.test.mjs) | 7774 | 48 | Keep reader and viewer together, protecting the external library across removal. |
 
 ## Optional external reference
 

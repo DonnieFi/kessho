@@ -1,0 +1,22 @@
+.fleetPanel,.fleetPanel .mapStack,.fleetPanel .mapCard,.fleetStock {grid-template-columns:minmax(0,1fr)}
+.fleetPanel h3 {margin:0;scroll-margin:14px;font-size:18px}
+.fleetPanel h3:focus {outline:none;color:var(--mint)}
+.fleetPanel label,.fleetPanel input {min-width:0}
+.fleetActions,.fleetCosts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end;gap:12px}
+.fleetCosts {align-items:start;grid-template-columns:repeat(3,minmax(0,1fr));background:#1c232c;border-radius:6px;padding:10px}
+.fleetState.eligible {color:var(--mint);background:#193833}
+.fleetState.incompatible {color:#ffb3a8;background:#442626}
+.fleetCard .approved {color:var(--mint)}
+.fleetTool {font-size:13px;color:var(--label)}
+.fleetMachine {display:flex;align-items:center;gap:14px}
+.fleetPlate {flex:none;width:96px;height:96px}
+.fleetModel {fill:#edb45188;stroke:#ffcd66;stroke-width:2px}
+.fleetStock {display:grid;gap:7px;border-top:1px solid var(--line);padding-top:10px}
+.fleetStock .mapFigures {border:0;padding:0}
+@media(max-width:620px) {
+  .fleetActions {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .fleetActions button {grid-column:1/-1}
+  .fleetCosts {grid-template-columns:1fr;gap:6px}
+  .fleetCosts .mapFigure {display:flex;justify-content:space-between;gap:8px}
+  .fleetMachine {flex-direction:column;align-items:flex-start;gap:6px}
+}

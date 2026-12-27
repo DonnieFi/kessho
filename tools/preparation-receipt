@@ -1,0 +1,19 @@
+#!/usr/bin/env -S python3 -IB
+"""Offline alpha harness. One JSON preparation snapshot on stdin."""
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations"))
+from preparation import REQUEST_LIMIT, SCHEMA, Rejected, review
+
+if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+    print("usage: tools/preparation-receipt ARTIFACT_DIRECTORY < selection.json")
+    sys.exit(0 if sys.argv[1:] in (["-h"], ["--help"]) else 2)
+try:
+    result = review(sys.argv[1], sys.stdin.buffer.read(REQUEST_LIMIT + 1))
+except Rejected as error:
+    print(json.dumps({"schema": SCHEMA, "status": "rejected", "reason": str(error),
+                      "attachment": None, "authority": "read-only"}))
+    sys.exit(2)
+print(json.dumps(result, allow_nan=False))

@@ -1,0 +1,417 @@
+namespace kessho
+
+// The host pins the native studies, their paired identities and evidence.
+// No G-code, paths or direct metric overrides are accepted in preferences.
+@derive(std.Json)
+pub struct FrontierStudy {
+    pub sha256: str,
+    pub report: ScenarioStudy,
+}
+
+@derive(std.Json)
+pub struct Objectives {
+    pub priority: str = "none",
+    pub require_appearance: bool = false,
+    pub machine_cad_h: Option<f64> = .None,
+    pub power_w: Option<f64> = .None,
+    pub electricity_cad_kwh: Option<f64> = .None,
+}
+
+@derive(std.Json)
+pub struct Appraisal {
+    pub appearance: str = "unknown",
+    pub removal_min: Option<u64> = .None,
+    pub omit: bool = false,
+}
+
+@derive(std.Json)
+pub struct FrontierQuery {
+    pub schema: str = "",
+    pub studies: Vec<FrontierStudy> = [],
+    pub settings: Objectives = Objectives {},
+    pub assumptions: Vec<Appraisal> = [],
+}
+
+@derive(std.Json)
+pub struct Alternative {
+    pub index: u64,
+    pub study: u64,
+    pub side: u64,
+    pub sha256: str,
+    pub time_s: Option<f64> = .None,
+    pub material_g: Option<f64> = .None,
+    pub removal_min: Option<f64> = .None,
+    pub filament_cad: Option<f64> = .None,
+    pub machine_cad: Option<f64> = .None,
+    pub energy_kwh: Option<f64> = .None,
+    pub energy_cad: Option<f64> = .None,
+    pub cost_cad: Option<f64> = .None,
+    pub excluded: Vec<str> = [],
+    pub disputed_by: Vec<u64> = [],
+    pub gaps: Vec<str> = [],
+    pub dominated_by: Vec<u64> = [],
+    pub lower_on: Vec<str> = [],
+    pub frontier: bool = false,
+    pub rank: Option<u64> = .None,
+}
+
+@derive(std.Json)
+pub struct Frontier {
+    pub schema: str = "kessho.frontier/1",
+    pub studies: Vec<str> = [],
+    pub settings: Objectives,
+    pub assumptions: Vec<Appraisal>,
+    pub rows: Vec<Alternative> = [],
+    pub axes: Vec<str> = [],
+    pub unavailable: Vec<str> = [],
+    pub choice: Option<u64> = .None,
+    pub reason: str = "",
+    pub scope: str = "Per assumed good unit. Slicer declarations, priced explicit E and operator assumptions only. Yield, quality, physical waste, actual time and actual cost remain unknown. No automatic action.",
+}
+
+priv fn digest_key(s: str) -> bool {
+    if s.len() != 64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c < '0' || c > '9') && (c < 'a' || c > 'f') { return false }
+    }
+    true
+}
+
+priv fn bounded_rate(n: Option<f64>) -> bool {
+    if n is .Some(x) { return x >= 0.0 && x <= 100000.0 }
+    true
+}
+
+priv fn valid_query(q: FrontierQuery) -> bool {
+    if q.schema != "kessho.frontier-input/1" || q.studies.is_empty() || q.studies.len() > 7 ||
+        q.assumptions.len() != q.studies.len()+1 { return false }
+    let settings = q.settings
+    let p = settings.priority
+    if p != "none" && p != "cost" && p != "time" && p != "material" && p != "removal" { return false }
+    if !bounded_rate(settings.machine_cad_h) || !bounded_rate(settings.electricity_cad_kwh) ||
+        !bounded_rate(settings.power_w) || settings.power_w == .Some(0.0) ||
+        settings.power_w.is_some() != settings.electricity_cad_kwh.is_some() { return false }
+    for item in q.assumptions {
+        let v = item.appearance
+        if (v != "unknown" && v != "meets" && v != "fails") || (item.removal_min ?? 0) > 100000 { return false }
+    }
+    for s in q.studies {
+        let r = s.report
+        if !digest_key(s.sha256) || r.schema != "kessho.scenarios/1" || r.direction != "B - A" ||
+            r.jobs.len() != 2 || r.metrics.len() != 9 || r.requested_rates.len() > 32 ||
+            !digest_key(r.jobs[0].sha256) || !digest_key(r.jobs[1].sha256) { return false }
+        if r.metrics[0].key != "declared_s" || r.metrics[0].unit != "s" || r.metrics[1].key != "declared_g" ||
+            r.metrics[1].unit != "g" || r.metrics[6].key != "estimated_g" || r.metrics[6].unit != "g" ||
+            r.metrics[7].key != "priced" || r.metrics[7].unit != "currency" { return false }
+        let tools: Vec<u64> = []
+        for rate in r.requested_rates {
+            if rate.tool > 31 || tools.contains(rate.tool) || rate.per_kg < 0.0 { return false }
+            tools.push(rate.tool)
+        }
+        for job in r.jobs {
+            if job.rates.len() > 32 { return false }
+            let seen: Vec<u64> = []
+            for rate in job.rates {
+                if rate.tool > 31 || seen.contains(rate.tool) { return false }
+                seen.push(rate.tool)
+            }
+        }
+        for side in [r.plan.a,r.plan.b] {
+            if side.copies == 0 || side.copies > 10000 || (side.good ?? 0) > side.copies ||
+                (side.labour_min ?? 0) > 100000 || side.observed_good.is_some() { return false }
+        }
+    }
+    true
+}
+
+// Other factors may be studied independently around A. Never assign a cause
+// to a difference between two B alternatives from separate experiments.
+priv fn same_anchor(first: ScenarioStudy, r: ScenarioStudy) -> bool {
+    let a = first.jobs[0]
+    let b = r.jobs[0]
+    a.sha256 == b.sha256 && a.printer == b.printer && a.slicer == b.slicer &&
+        a.requested_slicer == b.requested_slicer && a.requested_printer == b.requested_printer &&
+        a.tower_basis == b.tower_basis && a.time_scope == b.time_scope &&
+        first.rules == r.rules && first.analyzer == r.analyzer && first.process_details == r.process_details &&
+        first.plan.a.copies == r.plan.a.copies && first.plan.a.good == r.plan.a.good &&
+        first.plan.a.labour_min == r.plan.a.labour_min &&
+        first.metrics[0].plate.a == r.metrics[0].plate.a && first.metrics[1].plate.a == r.metrics[1].plate.a
+}
+
+priv fn same_prices(first: Vec<Rate>, other: Vec<Rate>) -> bool {
+    if first.len() != other.len() { return false }
+    for rate in first {
+        if !(other.any { b => b.tool == rate.tool && b.currency == rate.currency && b.per_kg == rate.per_kg }) {
+            return false
+        }
+    }
+    true
+}
+
+// The operator can set a common occupancy rate and a mean electrical load
+// with a tariff. These are separate, optional charges for the declared time.
+// Missing filament cost must never turn into a machine-only cost comparison.
+priv fn charges(o: Objectives, mut row: Alternative) {
+    if row.time_s is .Some(seconds) {
+        let hours = seconds/3600.0
+        if o.machine_cad_h is .Some(rate) { row.machine_cad = .Some(hours*rate) }
+        if o.power_w is .Some(watts) {
+            if o.electricity_cad_kwh is .Some(tariff) {
+                let consumption = hours*watts/1000.0
+                row.energy_kwh = .Some(consumption)
+                row.energy_cad = .Some(consumption*tariff)
+            }
+        }
+    } else if o.machine_cad_h.is_some() || o.power_w.is_some() {
+        row.gaps.push("Optional charges need comparable declared time.")
+        return
+    }
+    if row.filament_cad is .Some(amount) {
+        row.cost_cad = .Some(amount+(row.machine_cad ?? 0.0)+(row.energy_cad ?? 0.0))
+    }
+}
+
+// Reject inconsistent unit amounts in a replayed projection. Permit only
+// f64 representation error when the plate amount began as a fixed point.
+priv fn consistent_unit(plate: Option<f64>, unit: Option<f64>, good: Option<u64>) -> bool {
+    let .Some(whole) = plate else { return false }
+    let .Some(amount) = unit else { return false }
+    let .Some(count) = good else { return false }
+    if count == 0 || whole < 0.0 || amount < 0.0 || amount > 1000000000000.0 { return false }
+    let difference = whole/count.to_f64()-amount
+    let tolerance = (amount+1.0)*0.00000000000001
+    difference >= -tolerance && difference <= tolerance
+}
+
+priv fn consistent_delta(values: StudyAmounts) -> bool {
+    let .Some(a) = values.a else { return false }
+    let .Some(b) = values.b else { return false }
+    let .Some(d) = values.delta else { return false }
+    let error = b-a-d
+    let tolerance = (a+b+1.0)*0.00000000000001
+    error >= -tolerance && error <= tolerance
+}
+
+priv fn unit_amount(m: StudyMetric, plan: StudyPlan, index: u64) -> Option<f64> {
+    if !consistent_delta(m.per_good) || !consistent_delta(m.plate) ||
+        !consistent_unit(m.plate.a,m.per_good.a,plan.a.good) ||
+        !consistent_unit(m.plate.b,m.per_good.b,plan.b.good) { return .None }
+    if index == 0 { m.per_good.a } else { m.per_good.b }
+}
+
+// A replay carries total estimated grams and the rates applicable to each
+// tool, but no per-tool mass. With distinct prices we can only bound the
+// total. A common price fixes the amount up to floating point error.
+priv fn supported_cost(s: ScenarioStudy, side: u64) -> bool {
+    let job = s.jobs[side]
+    if job.pricing != "explicit-advance-only" || job.currency != "CAD" { return false }
+    let .Some(grams) = unit_amount(s.metrics[6],s.plan,side) else { return false }
+    let .Some(cost) = unit_amount(s.metrics[7],s.plan,side) else { return false }
+    let minimum: Option<f64> = .None
+    let maximum = 0.0
+    for rate in job.rates {
+        let .Some(value) = rate.rate_per_kg else {
+            if !rate.currency.is_empty() || (s.requested_rates.any { v => v.tool == rate.tool }) { return false }
+            continue
+        }
+        if rate.currency != "CAD" || !(s.requested_rates.any { v =>
+            v.tool == rate.tool && v.currency == rate.currency && v.per_kg == value }) { return false }
+        if grams > 0.0 && (rate.diameter_mm.is_none() || rate.density_g_cm3.is_none()) { continue }
+        if minimum.is_none() || value < (minimum ?? 0.0) { minimum = .Some(value) }
+        if value > maximum { maximum = value }
+    }
+    let .Some(low) = minimum else { return false }
+    cost >= grams*low/1000.0*(1.0-0.000000000001) && cost <= grams*maximum/1000.0*(1.0+0.000000000001)
+}
+
+priv fn alternative(q: FrontierQuery, item: u64, side: u64) -> Alternative {
+    let index = item+side
+    let a = q.studies[0].report
+    let s = q.studies[item].report
+    let j = s.jobs[side]
+    let option = q.assumptions[index]
+    let batch = if side == 0 { s.plan.a } else { s.plan.b }
+    let row = Alternative { index, study: item, side, sha256: j.sha256.clone() }
+    if !same_anchor(a,s) {
+        row.excluded.push("Reference A or its setup and yield changed. Use the same reference.")
+    } else if a.plan.factor == s.plan.factor && a.plan.a.setting != s.plan.a.setting {
+        row.excluded.push("The setting for A conflicts with the selected reference study.")
+    }
+    if !s.limits.is_empty() || !s.different.is_empty() || s.plan.output != "assumed" ||
+        s.plan.controls != "reviewed" || s.tower_policy != "profile" || s.jobs[0].sha256 == s.jobs[1].sha256 ||
+        s.jobs[0].printer != s.jobs[1].printer || s.jobs[0].slicer != s.jobs[1].slicer ||
+        (s.jobs.any { job => job.state != "complete" && job.state != "partial" }) ||
+        (s.plan.a.good ?? 0) == 0 || (s.plan.b.good ?? 0) == 0 {
+        row.excluded.push("Source study cannot establish equivalent units. Review its limits.")
+    }
+    if option.omit { row.excluded.push("Set aside by the operator.") }
+    if option.appearance == "fails" { row.excluded.push("The stated appearance requirement fails.") }
+    if q.settings.require_appearance && option.appearance == "unknown" {
+        row.excluded.push("Appearance review required.")
+    }
+    if j.time_line > 0 && j.time_scope != "unknown" && j.time_scope == a.jobs[0].time_scope {
+        row.time_s = unit_amount(s.metrics[0],s.plan,side)
+    }
+    if j.mass_line > 0 { row.material_g = unit_amount(s.metrics[1],s.plan,side) }
+    if row.time_s.is_none() { row.gaps.push("Declared time, scope or unit count is missing or inconsistent.") }
+    if row.material_g.is_none() { row.gaps.push("Declared mass or unit count is missing or inconsistent.") }
+    if option.removal_min is .Some(minutes) {
+        if minutes > (batch.labour_min ?? 100000) {
+            row.gaps.push("Removal exceeds the stated hands-on time.")
+        } else if batch.good is .Some(good) {
+            if good > 0 { row.removal_min = .Some(minutes.to_f64()/good.to_f64()) }
+        }
+    } else { row.gaps.push("Support removal time is unknown.") }
+    if !same_prices(a.requested_rates,s.requested_rates) {
+        row.gaps.push("Filament price tables differ.")
+    } else if j.pricing == "explicit-advance-only" && j.currency == "CAD" && !s.requested_rates.is_empty() {
+        if a.metrics[7].plate.a == s.metrics[7].plate.a && supported_cost(s,0) && supported_cost(s,1) {
+            row.filament_cad = unit_amount(s.metrics[7],s.plan,side)
+        } else if s.metrics[7].per_good.delta.is_some() {
+            row.gaps.push("Filament cost conflicts with the reference, recorded rates or explicit mass.")
+        }
+    }
+    if row.filament_cad.is_none() { row.gaps.push("Comparable explicit filament cost in CAD is missing.") }
+    charges(q.settings,mut row)
+    row
+}
+
+// Check the entire active set before ranking. A batch reference, for example,
+// specifies no pose. Two pose studies can each match its bytes and still
+// disagree about A. Neither is privileged by the order in which it was pinned.
+priv fn review_sources(q: FrontierQuery, candidates: Vec<Alternative>) -> Vec<Alternative> {
+    let unique: Vec<Alternative> = []
+    for row in candidates {
+        let checked = row.clone()
+        if row.side == 1 && row.excluded.is_empty() && (candidates.any { other =>
+            other.side == 1 && other.index != row.index && other.excluded.is_empty() && other.sha256 == row.sha256 }) {
+            checked.excluded.push("Duplicate alternative export. Keep only one set of assumptions.")
+        }
+        unique.push(checked)
+    }
+    let reviewed: Vec<Alternative> = []
+    for row in unique {
+        let checked = row.clone()
+        if row.side == 1 && row.excluded.is_empty() {
+            let study = q.studies[row.study].report.plan
+            for other in unique {
+                if other.side != 1 || !other.excluded.is_empty() || row.index == other.index { continue }
+                let peer = q.studies[other.study].report.plan
+                if study.factor == peer.factor && study.a.setting != peer.a.setting {
+                    checked.disputed_by.push(other.index)
+                }
+            }
+        }
+        reviewed.push(checked)
+    }
+    reviewed
+}
+
+priv fn can_rank(row: Alternative) -> bool {
+    row.excluded.is_empty() && row.disputed_by.is_empty()
+}
+
+// Only shared axes can support dominance. No score or hidden weighting.
+// Use the six displayed decimal places so two displayed ties stay ties.
+priv fn score(row: Alternative, key: str) -> Option<u64> {
+    let amount: Option<f64> = match key {
+        "material" => row.material_g,
+        "time" => row.time_s,
+        "removal" => row.removal_min,
+        "cost" => row.cost_cad,
+        _ => .None,
+    }
+    if amount is .Some(x) {
+        if x >= 0.0 && x <= 1000000000000.0 { return .Some((x*1000000.0+0.5).to_u64()) }
+    }
+    .None
+}
+
+priv fn frontier_lower(x: Alternative, y: Alternative, axis: str) -> bool {
+    let .Some(a) = score(x,axis) else { return false }
+    let .Some(b) = score(y,axis) else { return false }
+    a < b
+}
+
+priv fn dominates(x: Alternative, y: Alternative, axes: Vec<str>) -> bool {
+    let better = false
+    for axis in axes {
+        let .Some(a) = score(x,axis) else { return false }
+        let .Some(b) = score(y,axis) else { return false }
+        if a > b { return false }
+        if a < b { better = true }
+    }
+    better
+}
+
+// A reusable pure comparison over the exact, already-normalized studies.
+// A is the first source's reference. Each other row keeps its own B source.
+pub fn frontier(q: FrontierQuery) -> Option<Frontier> {
+    if !valid_query(q) { return .None }
+    let out = Frontier { settings: q.settings.clone(), assumptions: q.assumptions.clone() }
+    let candidates: Vec<Alternative> = [alternative(q,0,0)]
+    for i in 0..q.studies.len() {
+        out.studies.push(q.studies[i].sha256.clone())
+        candidates.push(alternative(q,i,1))
+    }
+    let rows = review_sources(q,candidates)
+    let eligible: u64 = 0
+    for row in rows { if can_rank(row) { eligible += 1 } }
+    for axis in ["time","material","cost","removal"] {
+        if eligible >= 2 && !(rows.any { r => can_rank(r) && score(r,axis).is_none() }) {
+            out.axes.push(axis.clone())
+        } else { out.unavailable.push(axis.clone()) }
+    }
+    let priority = q.settings.priority
+    let leaders: u64 = 0
+    for row in rows {
+        let ranked = row.clone()
+        if can_rank(row) && !out.axes.is_empty() {
+            let position: u64 = 1
+            for other in rows {
+                if !can_rank(other) || row.index == other.index { continue }
+                if dominates(other,row,out.axes) { ranked.dominated_by.push(other.index) }
+                if out.axes.contains(priority) && frontier_lower(other,row,priority) { position += 1 }
+            }
+            ranked.frontier = ranked.dominated_by.is_empty()
+            if out.axes.contains(priority) {
+                ranked.rank = .Some(position)
+                if position == 1 { leaders += 1; out.choice = .Some(row.index) }
+            }
+        }
+        out.rows.push(ranked)
+    }
+    if leaders != 1 { out.choice = .None }
+    if out.choice is .Some(best) {
+        for i in 0..rows.len() {
+            if !can_rank(rows[i]) { continue }
+            for axis in out.axes {
+                if frontier_lower(rows[i],rows[best],axis) {
+                    out.rows[i].lower_on.push(axis.clone())
+                }
+            }
+        }
+    }
+    out.reason = if eligible < 2 { "No justified winner. At least two eligible options are required." }
+        else if out.axes.is_empty() { "No justified winner. No measure is shared across eligible options." }
+        else if priority == "none" { "Choose a priority for an optional recommendation." }
+        else if !out.axes.contains(priority) { "No justified winner. The selected measure is missing or incomparable." }
+        else if leaders != 1 { "No justified winner. The best values tie on your priority." }
+        else { "Unique lowest value on your priority among eligible options." }
+    if (rows.any { r => !r.disputed_by.is_empty() }) {
+        out.reason = "${out.reason} Studies that disagree on the setting for A remain unranked."
+    }
+    .Some(out)
+}
+
+pub fn frontier_cli() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    if !read_pipe(262144,mut bytes)? { return 2 }
+    let raw = std.text.from_utf8_slice(bytes.view_of()) ?? ""
+    let q = std.json.decode<FrontierQuery>(raw) ?? FrontierQuery {}
+    let .Some(out) = frontier(q) else { return 2 }
+    std.sys.Stdio.write_out(std.json.encode(out))?
+    std.sys.Stdio.write_out("\n")?
+    0
+}

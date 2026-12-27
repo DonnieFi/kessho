@@ -39,6 +39,9 @@ def reason(name, mode, oid):
         return "unreviewed large text"
     data = git("cat-file", "blob", oid)
     marker = rb"(?m)^\s*;\s*(HEADER|EXECUTABLE|CONFIG)_BLOCK_START\b"
+    if path.name == "kessho-reader.html" or (path.suffix.lower() == ".html" and
+                                             b"const binary = 'AGFzbQEAAA" in data):
+        return "generated offline reader"
     if b"\0" in data or re.search(marker, data):
         return "binary or slicer content"
     return None

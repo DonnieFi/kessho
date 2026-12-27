@@ -17,6 +17,20 @@ text and versioned JSON are projections of one native Blood result. Stdout
 contains only the selected format. There is no printer, network, scripting,
 slicer or rewrite operation here. Do not treat a clean result as printability.
 
+Use [`--colour-details`](../docs/colour.md) to trace directional purge
+requests, model layers, tool assignments and cost assumptions in a CC2 or
+P1S file. Both text and JSON keep unresolved terms explicit. The default
+report stays suitable for sealed replay.
+
+For an opt-in, offline browser build of the same parser and receipt rules,
+see the [Wasm reader experiment](../docs/browser-wasm.md).
+
+Use [`--scenario`](../docs/scenarios.md#reproduce-the-studies) for a
+controlled comparison of two complete plates. With independently reviewed
+inputs, [`--frontier-stdin`](../docs/frontier.md#verification-and-reuse)
+compares up to eight options on time, cost and other declared priorities.
+Both calculations keep assumptions about yield separate from observed results.
+
 ### Import profiles
 
 Use `--slicer-a auto|elegoo|cura|prusa|orca|bambu` and
@@ -165,3 +179,39 @@ A local UI may alternatively send **exactly** A bytes followed by B bytes to
 upload. Each input remains independently bounded and hashed. If B exceeds
 the cap the complete A is retained and B is unreadable; a partial prefix
 never gets a digest representing a whole file.
+
+### Comparison summary
+
+```sh
+build/kessho --insights -- a.gcode b.gcode
+```
+
+The compact JSON projection `kessho.insights/1` uses the same reader,
+exit statuses, input identities, flags and B minus A convention as the
+regular receipt. Add `--process-details` to match Studio. Normal-mode time,
+total time, a separate model estimate, ideal-feed motion and an observation
+have distinct scopes. `lower_time` and `lower_mass` order declarations
+only. An unverified pair has no justified winner. The
+[Studio comparison](../docs/matrix.md#compare-priorities) also checks
+the reviewed transfers before advising on a priority.
+
+Each job gives 1-based addresses, SHA-256, state, original finding codes,
+severities and suppressed count. A line of zero means no source address.
+Motion and path records include a count and the first and last contributing
+lines. The full receipt retains the individual terms. `xyz_gaps` and
+`model_xyz_gaps` count retained moves with missing endpoints or feed.
+They cannot count every rejected command. Counts of marked XY records
+are subtotals, including one record per resolved arc. No path delta is
+available across printers or when either ledger has no qualifying paths.
+
+Startup and shutdown require ordered fences from the pinned CC2 or P1S
+dialect outside configuration and conditional blocks. Model scope starts
+with a layer marker and requires a resolved model or support path. Without
+a qualified end routine the model span stops at its last such record.
+Unlocated findings stay unclassified. A phase locates a recorded issue
+only. It never restores position, tool, units, feed or recovery state.
+
+The desktop transport uses `--insights-stream` to emit two JSON lines in
+one native pass, first the summary and then the unchanged receipt. The
+host checks the summaries against the receipt and saves just the original
+receipt bytes. The regular `--json` and `--text` formats are unchanged.

@@ -1,0 +1,31 @@
+dialog:has(.recallPanel) {width:min(790px,96vw);max-width:96vw;max-height:94dvh;padding:22px;overflow-y:auto}
+.recallPanel,.recallStack,.recallCard,.recallFinding,.recallReading,.recallHash,.recallQuote {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;overflow-wrap:anywhere
+}
+.recallPanel :is(.recallStack,[role=status]):empty {display:none}
+.recallPanel h3 {font-size:17px;scroll-margin:12px;margin:0;padding-top:3px}
+.recallPanel h3:focus {outline:none;color:var(--mint)}
+.recallPanel label {display:grid;gap:6px;margin:0;color:var(--label);font-size:13px;min-width:0}
+.recallPanel select {text-overflow:ellipsis;width:100%;min-width:0;color:var(--ink)}
+.recallPanel :disabled {opacity:.55}
+.recallPanel summary {cursor:pointer;color:var(--label);font-size:13px}
+.recallPanel summary:focus-visible {outline:2px solid var(--mint);outline-offset:3px}
+.recallPanel details[open] .recallStack {margin-top:10px}
+.recallPanel p {white-space:normal;line-height:1.5;margin:0}
+.recallPanel code {white-space:normal;font-size:12px}
+.recallBar {display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+.recallBar .secondary {min-height:36px;height:auto;white-space:normal}
+.recallPair,.recallAdd {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.recallAdd {grid-template-columns:minmax(0,1fr) auto;align-items:end}
+.recallCard,.recallFinding {background:#14191f;border:1px solid var(--line);border-radius:10px;padding:15px;gap:9px}
+.recallFinding {background:#172c2b;border-color:#25524e}
+.recallFinding:is(.mixed,.conflict,.interrupted) {background:#322821;border-color:#734e30}
+.recallLink {color:var(--mint);padding:5px 10px;border:1px solid #477d77;min-width:38px}
+.recallReading,.recallQuote {padding:10px 12px;border-left:2px solid #637487;background:#1d2530;gap:6px}
+.recallHash {gap:3px}
+@media(max-width:580px) {
+  dialog:has(.recallPanel) {padding:14px}
+  .recallCard,.recallFinding {padding:11px}
+  .recallPair,.recallAdd {grid-template-columns:minmax(0,1fr);gap:10px}
+  .recallBar .secondary {flex:1 1 auto}
+}

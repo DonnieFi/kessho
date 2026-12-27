@@ -29,14 +29,54 @@ async function resources(studio) {
   }
   await add('', 'ui/index.html', 'text/html; charset=utf-8')
   await add('ui.css', 'ui/ui.css', 'text/css')
+  await add('adapters.js','ui/adapters.js','text/javascript')
+  await add('frontier-plan.js','ui/frontier-plan.js','text/javascript')
+  await add('frontier.js','ui/frontier.js','text/javascript')
+  await add('frontier.css','ui/frontier.css','text/css')
+  await add('scenario-plan.js','ui/scenario-plan.js','text/javascript')
+  await add('scenarios.js','ui/scenarios.js','text/javascript')
+  await add('scenarios.css','ui/scenarios.css','text/css')
+  await add('insights.js', 'ui/insights.js', 'text/javascript')
+  await add('priorities.js', 'ui/priorities.js', 'text/javascript')
+  await add('insights.css', 'ui/insights.css', 'text/css')
+  await add('colour.js', 'ui/colour.js', 'text/javascript')
+  await add('colour.css', 'ui/colour.css', 'text/css')
+  await add('review.css', 'ui/review.css', 'text/css')
+  for (const name of ['machine-limits','path-review','review-dialog'])
+    await add(name+'.js','ui/'+name+'.js','text/javascript')
   await add('inter.woff2', '../.local/render/inter.woff2', 'font/woff2')
   for (const name of ['main', 'limits', 'dom', 'compare', 'path-diff', 'panels', 'replay', 'scene', 'stack', 'projection', 'timeline', 'motion', 'imports'])
     await add(name + '.js', 'ui/' + name + '.js', 'text/javascript')
   if (studio) {
+    await add('fit.js','ui/fit.js','text/javascript')
+    await add('fit-dialog.js','ui/fit-dialog.js','text/javascript')
+    await add('fit.css','ui/fit.css','text/css')
+    await add('presets.js','ui/presets.js','text/javascript')
+    await add('presets.css','ui/presets.css','text/css')
+    await add('workshop.css','ui/workshop.css','text/css')
+    await add('mapping.css','ui/mapping.css','text/css')
+    await add('fleet.css','ui/fleet.css','text/css')
+    for (const module of ['mapping','mapping-dialog','fleet-dialog'])
+      await add(module+'.js','ui/'+module+'.js','text/javascript')
+    await add('spools.css','ui/spools.css','text/css')
+    await add('machine-history.css','ui/machine-history.css','text/css')
+    await add('measurements.css','ui/measurements.css','text/css')
+    await add('eta.css','ui/eta.css','text/css')
+    for (const module of ['eta-model','eta-dialog','eta-rehearsal'])
+      await add(module+'.js','ui/'+module+'.js','text/javascript')
+    await add('recall.css','ui/recall.css','text/css')
+    await add('recall.js','ui/recall.js','text/javascript')
+    await add('recall-guidance.js','ui/recall-guidance.js','text/javascript')
+    for (const module of ['measurements','measurement-form','measurement-review','attempt-analysis','attempt-photo','attempt-replay'])
+      await add(module+'.js','ui/'+module+'.js','text/javascript')
+    for (const module of ['stock','spool-forms','spools','machine-history','machine-dialog','machine-attempt'])
+      await add(module+'.js','ui/'+module+'.js','text/javascript')
+    for (const module of ['devices','device-form','workshop'])
+      await add(module+'.js','ui/'+module+'.js','text/javascript')
     await add('projects.css','ui/projects.css','text/css')
     await add('studio.css','ui/studio.css','text/css')
     await add('matrix.css','ui/matrix.css','text/css')
-    for (const name of ['studio','projects','matrix','matrix-dialog','plate','chat','mesh','plan','intent'])
+    for (const name of ['studio','design','orientations','study-pose','paint-dialog','projects','revisions','matrix','matrix-dialog','plate','chat','mesh','plan','intent'])
       await add(name+'.js', 'ui/'+name+'.js', 'text/javascript')
   }
   for (const name of ['core', 'module'])
@@ -64,9 +104,9 @@ async function resources(studio) {
 // Compress only the browser transport. Saving always uses the original native bytes.
 const gzip = data => gzipSync(data, { level: 1 }).toString('base64')
 
-function pack({ token, wire }) {
-  if (wire.length < 65536) return { token, json: wire.toString('utf8') }
-  return { token, gzip: gzip(wire) }
+function pack({ token, wire, insights }) {
+  if (wire.length < 65536) return { token, insights, json: wire.toString('utf8') }
+  return { token, insights, gzip: gzip(wire) }
 }
 
 export async function openWindow({
@@ -78,7 +118,7 @@ export async function openWindow({
   if (executablePath && !isAbsolute(executablePath))
     throw Error('KESSHO_CHROMIUM_EXECUTABLE must be an absolute path.')
   if (studio?.slicers) await (await import('./external.mjs')).checkInstallation()
-  const viewer = session(directory,{processDetails:Boolean(studio)})
+  const viewer = session(directory,{processDetails:Boolean(studio),withInsights:true})
   const extension=studio && (await import('./studio.mjs')).desktop(studio,directory)
   // The launcher may supply reviewed buffers, never a browser-controlled path.
   const titles = examples.map(({ name, title, bytes, pair }) => {
@@ -129,27 +169,33 @@ export async function openWindow({
     })
     const page = await context.newPage()
     context.on('page', other => { if (other !== page) void other.close() })
+    let latest
     const actions = { readPlan: data => viewer.analyze(data, pack), saveReceipt: viewer.save,
+      pinStudy: viewer.frontier.pin, pinnedStudies: viewer.frontier.list, unpinStudy: viewer.frontier.remove,
+      compareFrontier: viewer.frontier.compare, saveFrontier: viewer.frontier.save, frontierSource: viewer.frontier.source,
+      compareScenarios: data => viewer.scenario(data,latest), saveScenario: viewer.saveScenario,
+      colourDetails: token => viewer.colour(token),
+      saveColourReceipt: token => viewer.colour(token, true),
       workedExample: () => example.toString('base64') }
     if (extension) {
       Object.assign(actions, extension.actions)
-      let latest
       actions.readPlan=async data=>{
-        latest=null
         return viewer.analyze(data, result => {
+          // A rejected concurrent read cannot detach a still-current transfer.
+          latest=null
           if (data.links?.some?.(v=>v!=null)) {
             const { jobs } = result.report
-            latest={token:result.token,items:extension.evidence(data.links,jobs.map(j=>j.sha256),jobs,result.wire)}
-            return {...pack(result),receiptSha256:createHash('sha256').update(result.wire).digest('hex')}
+            latest={token:result.token,...extension.linkedEvidence(data.links,jobs.map(j=>j.sha256),jobs,result.wire)}
+            return {...pack(result),adapterComparison:latest.adapterComparison,receiptSha256:createHash('sha256').update(result.wire).digest('hex')}
           }
           return pack(result)
         })
       }
       actions.saveReceipt=async token=>{
-        const attached=latest?.token===token && latest.items
+        const attached=latest?.token===token && latest
         const receipt=await viewer.save(token)
         if (!attached) return receipt
-        try { return {...receipt,companion:await extension.companion(receipt,attached)} }
+        try { return {...receipt,companion:await extension.companion(receipt,attached.items,attached.adapterComparison)} }
         catch { return {...receipt,missingCompanion:true} }
       }
     }

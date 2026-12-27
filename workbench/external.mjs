@@ -10,28 +10,27 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { parseBinaryStl, validateOptions } from './slice.mjs'
+import { adapters, printerNames, capabilities } from './ui/adapters.js'
 import { layers, fills, fits } from './ui/plan.js'
 
 const run = promisify(execFile)
 const helper = fileURLToPath(new URL('./slicers.py',import.meta.url))
 const installed = fileURLToPath(new URL('../.local/slicers/',import.meta.url))
 const hash = b => createHash('sha256').update(b).digest('hex')
-const printers = {cc2:'Elegoo Centauri Carbon 2', p1s:'Bambu Lab P1S', ender3:'Creality Ender-3'}
-const engines = {
-  elegoo:['ElegooSlicer','1.5.3.5'], orca:['OrcaSlicer','2.5.4'],
-  bambu:['Bambu Studio','02.09.02.65'], prusa:['PrusaSlicer','2.9.2']
-}
 function describe(id) {
   const [slicer,printer] = id.split('-')
-  const [slicerName,version] = engines[slicer]
-  const printerName = printers[printer]
+  const {name:slicerName,version}=adapters.find(a=>a.id===slicer)
+  const printerName=printerNames[printer]
+  if (!capabilities(slicer,version,printer).headless) throw Error('Unregistered headless adapter.')
   return {id,printer,slicer,printerName,slicerName,version,label:printerName+' · '+slicerName,
     material:'PLA', nozzleMm:0.4, firstLayerMm:0.2, layers:[...layers], fills:[...fills], supports:true,
     envelopeMm:[215,215,250], ...(printer==='ender3'?{}:{
       buildMm:[256,256,printer==='cc2'?256:250], bedType:'Textured PEI Plate'
     })}
 }
-export const targets = ['elegoo-cc2','orca-cc2','bambu-p1s','orca-p1s'].map(describe)
+export const targets=Object.keys(printerNames).flatMap(printer=>adapters
+  .filter(a=>a.launcher==='--slicers'&&a.headless.includes(printer))
+  .map(a=>describe(a.id+'-'+printer)))
 export const ender = describe('prusa-ender3')
 
 export async function checkInstallation() {
@@ -58,6 +57,15 @@ async function artifact(path, expected, max) {
 }
 
 export async function sliceExternal(stl,options,id) {
+  return invoke(stl,options,id,null)
+}
+
+export async function slicePainted(stl,options,paint) {
+  if (!paint) throw Error('Review both volumes first.')
+  return invoke(stl,options,'elegoo-cc2',paint)
+}
+
+async function invoke(stl,options,id,paint) {
   const target=targets.find(t=>t.id===id)
   if (!target) throw Error('Unsupported printer and slicer combination.')
   const {layer,infill,support}=validateOptions(options)
@@ -68,7 +76,8 @@ export async function sliceExternal(stl,options,id) {
   try {
     await mkdir(join(root,'input'),{mode:0o700})
     await writeFile(join(root,'input/model.stl'),stl,{mode:0o600,flag:'wx'})
-    const args=['-IB',helper,id,String(layer),String(infill),support?'1':'0']
+    if (paint) await writeFile(join(root,'input/paint.json'),JSON.stringify(paint),{mode:0o600,flag:'wx'})
+    const args=['-IB',helper,paint?'elegoo-cc2-painted':id,String(layer),String(infill),support?'1':'0']
     let manifest
     try {
       const {stdout}=await run('/usr/bin/python3',args,{cwd:root,env:{},timeout:100000,
@@ -79,7 +88,7 @@ export async function sliceExternal(stl,options,id) {
       throw Error(target.slicerName+' · '+(/^[A-Za-z][A-Za-z0-9 ,.\-]{1,139}$/.test(detail)
         ? detail : 'Offline slicing failed. Check the installation and model.'))
     }
-    if (manifest.format!=='kessho-slice/2' || manifest.target!==id ||
+    if (manifest.format!==(paint?'kessho-painted/1':'kessho-slice/2') || manifest.target!==id ||
         manifest.input.sha256!==hash(stl) || manifest.input.triangles!==triangles ||
         manifest.slicer.name!==target.slicerName || manifest.slicer.version!==target.version ||
         manifest.preset.printerModel!==target.printerName || manifest.settings.layerHeight!==layer ||
@@ -87,6 +96,25 @@ export async function sliceExternal(stl,options,id) {
       throw Error('Slicer did not preserve the selected profile, settings or model.')
     const gcode=await artifact(join(root,'out/plate_1.gcode'),manifest.output,exportBytes)
     const project=await artifact(join(root,'out/project.3mf'),manifest.project,16*1024**2)
-    return {gcode,project,manifest}
+    // Keep original native inputs and the complete resolved document on
+    // the private side of the bridge. The transfer carries identities only.
+    if (paint) {
+      const {channels,remap,volumes}=manifest.paint
+      if (JSON.stringify(channels)!==JSON.stringify(paint.colours) ||
+          JSON.stringify(remap)!==JSON.stringify(paint.remap) ||
+          volumes.length!==2||volumes[0].triangles!==paint.first||
+          volumes[1].triangles!==triangles-paint.first||manifest.placement.checkedTriangleCorners!==3*triangles)
+        throw Error('Painted handoff did not preserve the reviewed volumes.')
+      // The verified project embeds every resolved field except its file
+      // version. Its two-filament recipe cannot be a single-preset snapshot.
+      return {gcode,project,manifest}
+    }
+    const native={}
+    for (const [kind,identity] of Object.entries(manifest.preset.inputs)) {
+      if (!['machine','process','filament'].includes(kind)) throw Error('Unexpected profile input.')
+      native[kind]=await artifact(join(root,'input',kind+'.json'),identity,1024**2)
+    }
+    native.effective=await artifact(join(root,'out/effective.json'),manifest.effective,1024**2)
+    return {gcode,project,manifest,native}
   } finally {await rm(root,{recursive:true,force:true})}
 }

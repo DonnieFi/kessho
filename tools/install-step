@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Install the optional STEP reader from reviewed wheels. No compiler or runtime network."""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+pins = """cadquery-ocp-novtk==8.0.1.2.0 \\
+ --hash=sha256:8f9b6eb0394664c9266b56a85c8374611ea164cd6dfff591de9ca827460d4890 \\
+ --hash=sha256:f3165f36899ed54bb1d44860e26f3c533b01521bcc2f5ff0783714a3eaad6130 \\
+ --hash=sha256:0329eaa9c13e451d69b80707ce6d7bcd25cab3397eb742ab324c723c7d04e719 \\
+ --hash=sha256:9c4a8555a62cd602ab122873b7d88de9d56fbc8747af3e3b53a4e76a5e80a441
+cadquery-ocp-proxy==8.0.1.2.0 \\
+ --hash=sha256:8b72d2a3c70d4da65e076dab6b526cce754a6f8a63c1c6881954ae034299be8c
+"""
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--from', dest='wheels', type=Path, help='local wheel directory for offline setup')
+args = parser.parse_args()
+python = '/usr/bin/python3'
+root = Path(__file__).resolve().parents[1] / '.local'
+target = root / 'step'
+if not (3, 11) <= sys.version_info[:2] <= (3, 14) or Path(sys.executable).resolve() != Path(python).resolve():
+    raise SystemExit('Use /usr/bin/python3 with CPython 3.11–3.14 on x86-64 Linux.')
+if target.exists() or target.is_symlink():
+    raise SystemExit('A STEP installation already exists. Check .local/step before replacing it.')
+root.mkdir(mode=0o700, exist_ok=True)
+with tempfile.TemporaryDirectory(dir=root) as name:
+    work = Path(name)
+    dest = work / 'step'
+    req = work / 'pins.txt'
+    req.write_text(pins)
+    subprocess.run([python, '-I', '-m', 'venv', work / 'venv'], check=True)
+    source = ['--no-index', '--find-links', args.wheels.resolve()] if args.wheels else [
+        '--index-url', 'https://pypi.org/simple']
+    subprocess.run([work / 'venv/bin/python', '-I', '-m', 'pip', '--isolated',
+                    '--disable-pip-version-check', 'install', '--no-compile', '--no-cache-dir',
+                    '--target', dest, '--only-binary=:all:', '--require-hashes', *source, '-r', req],
+                   check=True)
+    subprocess.run([python, '-IBS', '-c',
+                    'import sys; sys.path.insert(0, sys.argv[1]); import OCP; '
+                    'from OCP.STEPCAFControl import STEPCAFControl_Reader; '
+                    'assert OCP.__version__ == "8.0.1.2"', dest], check=True)
+    dest.rename(target)
+print('STEP reader installed locally. Reopen a STEP document to inspect it.')

@@ -1,0 +1,23 @@
+namespace kessho
+
+// A zero-length B can be an actual invalid input. Keep the count explicit.
+@export("kessho_report")
+pub fn browser_report(a: [u8], b: [u8], count: u32, tower: u32, mut out: [u8]) -> i32 {
+    if (count != 1 && count != 2) || (count == 1 && b.len != 0) ||
+        a.len > 1048576 || b.len > 1048576 { return -1 }
+    let policy: TowerPolicy = match tower {
+        0 => .Profile,
+        1 => .Include,
+        2 => .Skip,
+        3 => .Unknown,
+        _ => { return -1 },
+    }
+    let report = Report {}
+    report.jobs.push(interpret(a, policy))
+    if count == 2 { report.jobs.push(interpret(b, policy)) }
+    let raw = std.json.encode(finish_report(move report))
+    if raw.len() >= out.len { return -2 }
+    let n = std.slice.copy_bytes(mut out, raw)
+    out[n] = '\n'
+    (n + 1).to_i32()
+}

@@ -35,6 +35,47 @@ drawable path. A **Partial** row has limits. Inspect the findings and source
 lines before interpreting differences. The table compares slicer declarations.
 It cannot tell you elapsed wall time, actual consumption or print quality.
 
+## Compare priorities
+
+Open two accepted rows in **Compare in 3D** and choose **Compare priorities**.
+The selector starts on **Lower slicer time**. Use the arrow keys to switch
+to **Lower slicer mass**. Tab to a linked value and press Enter to read its
+first source line. Press Enter again to select the line in the viewer.
+The selection is advice only. It leaves the plate and both presets alone.
+
+Studio checks the model, pose, scale, printer, nozzle, material, first layer,
+requested settings, reviewed profiles and exact exports. Different engines
+and native defaults can still matter. Check **Settings differences** and
+vary one setting before drawing a conclusion. **Overlay paths** needs the
+same pose and printer plus a shared, unambiguous height. A changed setup
+can still support separate inspection. Imported files, incompatible settings,
+changed poses or printers, historical profiles and counterfactual tower
+policies cannot establish a winner.
+
+A tie stays a tie. A missing or ambiguous estimate blocks that priority.
+Time also requires comparable scopes. Kessho never uses model time,
+motion-only estimates, support counts or print observations as substitutes
+for a slicer's declared duration. **Model paths** and **Support paths**
+count resolved XY records in marked layers. P1S counts positive E, which
+can include recovery. Other profiles require positive advance. Missing
+commands and different segmentation can affect counts. Fewer records
+alone say nothing about quality.
+
+Repeat a setup to see recent ranges and the contributing export fingerprints.
+This window keeps compact estimates from up to 16 accepted runs, including
+replacements, and groups only matching targets, poses, requests and resolved
+settings. Reopening starts with that revision's accepted rows. The ranges
+describe those runs only. If the observed ranges overlap, Studio withholds
+a choice for that priority. Save a revision before replacing a result if
+you need its original bytes later.
+
+Press **W** to filter findings by startup, model, shutdown or unclassified
+location. The filter preserves the original severity and line. A marker
+cannot restore an unresolved machine state. The displayed motion gaps
+count retained XYZ records missing endpoints or a required feed. Unsupported
+commands can also leave gaps outside those records. Suppressed findings
+have no known location.
+
 ## Example from Vortex 42
 
 These are the declared times and masses on the same flat example with
@@ -53,6 +94,19 @@ differ by 89 seconds. On the first P1S pair OrcaSlicer predicts four more
 seconds and 0.28 g less material. In a repeat run, Bambu Studio declared
 20m 46s for the first setup and 19m 50s for the third. Small differences
 can vary between runs. Save the actual exports you compare.
+
+The saved flat revision used to check **Compare priorities** retained
+the same 89 s CC2 gap at 6.07 g. Its P1S pair recorded 20m 45s and 20m 54s.
+That gives **+9 s** for total time, **+8 s** for model time and **−0.28 g**
+for B minus A. A had the lower declared time and B the lower mass.
+[Repeated batches](slicer-comparison.md#one-controlled-example) put the
+total time difference between 4 and 9 seconds. Neither slicer measured a
+print. All 16 reports across two saved poses were partial. Each CC2 export
+had one recorded unsupported arc in shutdown. Each P1S export had eight
+during nozzle wiping and further suppressed findings. No P1S export
+established the AMS channel or fresh advance. These locations cannot
+establish complete model coverage.
+
 For a matched pair, use **Compare slicer
 settings** to see the resolved defaults and **Overlay layer paths** to
 check where paths diverge at shared heights. Comparing printers changes

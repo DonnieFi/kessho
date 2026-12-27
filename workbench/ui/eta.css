@@ -1,0 +1,37 @@
+dialog:has(.etaStudy) {width:min(690px,94vw);max-height:94dvh}
+dialog:has(.etaStudy) h2:focus-visible {outline:2px solid var(--amber);outline-offset:4px;border-radius:3px}
+.etaStudy,.etaCard,.etaStack,.etaPair {display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
+.etaStudy {line-height:1.45}
+.etaCard,.etaStudy details {background:#11161c;border:1px solid var(--line);border-radius:10px;padding:14px}
+.etaCard,.etaStack {gap:7px}
+.etaCard strong {font-size:21px;font-weight:650;letter-spacing:-.4px}
+.etaPair {grid-template-columns:repeat(2,minmax(0,1fr))}
+.etaStat {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px}
+.etaStat span {color:var(--label)}
+.etaStat b {text-align:right}
+.etaStudy summary {cursor:pointer;font-weight:620}
+.etaStudy details>.etaStack {margin-top:12px}
+.etaStudy details .etaCard {background:var(--panel)}
+.etaStudy label,.etaStudy .hint {margin:0}
+.etaStudy select {text-overflow:ellipsis}
+.etaStudy .caution {color:var(--amber)}
+.etaStudy button {white-space:normal;min-height:40px;height:auto;padding:8px 12px}
+.etaStudy summary:focus-visible {outline:2px solid var(--amber);outline-offset:3px}
+.etaLink {flex-wrap:wrap;font-size:13px;white-space:normal;height:auto;min-height:40px;padding:8px}
+/* The entry point shares the project shelf with the project log. Give
+   each action space when a saved model adds the third control. */
+.projectShelf:has(.etaLink)>.between {flex-wrap:wrap}
+@media (max-width:600px) {
+  dialog:has(.etaStudy,.etaLink) {padding:14px}
+  .projectShelf:has(.etaLink)>:is(.revisionFields,.between) {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .projectShelf:has(.etaLink)>:is(.revisionFields,.between)>button {
+    white-space:normal;height:auto;min-height:40px;padding:8px}
+  .projectShelf:has(.etaLink)>:is(.revisionFields,.between)>button:nth-child(3) {grid-column:1/-1}
+  .projectShelf:has(.etaLink) .revisionRow .stack {flex:1}
+  .projectShelf:has(.etaLink) .revisionRow .stack>* {white-space:normal}
+  .projectShelf:has(.etaLink) .revisionRow code {flex:none;font-size:11px}
+  .etaPair {grid-template-columns:minmax(0,1fr);gap:7px}
+  .etaCard,.etaStudy details {padding:11px}
+  .etaCard strong {font-size:19px}
+}

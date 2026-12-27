@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Build the optional, self-contained local file reader. No package fetching."""
+from base64 import b64encode
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+root = Path(__file__).resolve().parents[1]
+src = root / "experiments/wasm"
+build = root / "build"
+build.mkdir(exist_ok=True)
+linker = shutil.which(os.environ.get("BLOOD_WASM_LD", "wasm-ld"))
+if not linker:
+    raise SystemExit("Need wasm-ld on PATH or BLOOD_WASM_LD set to a local wasm-ld executable.")
+env = dict(os.environ, BLOOD_OFFLINE="1", BLOOD_TOOLCHAIN_AUTO="0",
+           KESSHO_WASM_LD=os.path.abspath(linker))
+env.setdefault("BLOOD_CC", "clang")
+version = subprocess.check_output(["blood", "version"], text=True, cwd=src, env=env)
+if "blood 0.0.23 (" not in version:
+    raise SystemExit("Need Anomaly Blood 0.0.23. See docs/preflight.md.")
+
+
+def digest(source):
+    return "sha256-" + b64encode(sha256(source.encode()).digest()).decode()
+
+
+def bundle(module):
+    # The worker is a classic script with no import URLs. Only our fixed
+    # sources and compiler output go into this page, never any selected input.
+    worker = "const binary = '" + b64encode(module).decode() + "';\n"
+    # Chromium blocks module workers under file://. Drop only the export
+    # keywords used by the Node tests and keep exactly the same transport.
+    worker += "".join(line.removeprefix("export ") for line in
+                      (src / "reader.mjs").read_text().splitlines(keepends=True))
+    worker += (src / "worker.mjs").read_text()
+    script = "const workerSource = " + json.dumps(worker) + ";\n" + (src / "app.mjs").read_text()
+    style = (src / "reader.css").read_text()
+    if "</script" in script.lower() or "</style" in style.lower():
+        raise SystemExit("Unexpected HTML closing tag in reader sources.")
+    template = (src / "index.html").read_text()
+    return (template.replace("@@SCRIPT_HASH@@", digest(script))
+                    .replace("@@STYLE_HASH@@", digest(style))
+                    .replace("@@STYLE@@", style).replace("@@SCRIPT@@", script))
+
+
+with tempfile.TemporaryDirectory(prefix="wasm-", dir=build) as temp:
+    stage = Path(temp)
+    # Blood 0.0.23 checks every file in a package. Stage just the shared
+    # reader under the zero-capability manifest. CLI-only modules such as
+    # scenarios depend on Options from main and cannot enter this target.
+    reader_modules = (
+        "analyze", "auxiliary", "branches", "colour", "compare", "facts",
+        "insights", "lex", "markers", "material", "modal", "p1s", "prices",
+        "profiles", "reader", "receipt", "scan", "selections", "temperature", "timing",
+    )
+    for name in reader_modules:
+        path = root / "engine" / (name + ".blood")
+        shutil.copyfile(path, stage / path.name)
+    for name in ["package.blood", "browser.blood"]:
+        shutil.copyfile(src / name, stage / name)
+
+    # Blood restricts ld_flags in package manifests. Pin linear memory at
+    # the actual linker; a JS check after parsing would be too late.
+    wrapper = stage / "link"
+    wrapper.write_text('#!/bin/sh\nexec "$KESSHO_WASM_LD" --max-memory=268435456 "$@"\n')
+    wrapper.chmod(0o700)
+    env["BLOOD_WASM_LD"] = str(wrapper)
+    module = stage / "kessho-reader.wasm"
+    page = stage / "kessho-reader.html"
+    subprocess.run(["blood", "check"], check=True, cwd=stage, env=env)
+    subprocess.run(["blood", "build", "kessho", "--target", "wasm32-unknown-unknown",
+                    "--emit", "cdylib", "-o", str(module)], check=True, cwd=stage, env=env)
+    page.write_text(bundle(module.read_bytes()), encoding="utf-8")
+    for out in [module, page]:
+        out.chmod(0o600)
+        out.replace(build / out.name)
+print("Open build/kessho-reader.html locally in Chromium.")

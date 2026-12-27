@@ -30,8 +30,12 @@ priv fn summary(j: Job, mut out: str) {
     } else {
         let status = if j.advances_known { "derived" } else { "partial; total unknown" }
         out.push("Explicit advance ($status) ${mm(j.advance_nm)} mm: part ${mm(j.part_nm)}, support ${mm(j.support_nm)}, tower ${mm(j.tower_nm)}, other ${mm(j.other_nm)}, unclassified ${mm(j.unclassified_nm)}\n")
-        let labels = if j.requests_known { "written only" } else { "incomplete" }
-        out.push("M6211 ($labels, not additive): load ${mm(j.load_nm)}, change ${mm(j.change_nm)}, repeat ${mm(j.repeat_nm)} mm\n")
+        if j.colour.is_some() && j.request_count == 0 {
+            out.push("No resolved M6211 requests. Requested lengths unknown.\n")
+        } else {
+            let labels = if j.requests_known { "written only" } else { "incomplete" }
+            out.push("M6211 ($labels, not additive): load ${mm(j.load_nm)}, change ${mm(j.change_nm)}, repeat ${mm(j.repeat_nm)} mm\n")
+        }
     }
     out.push("Estimated explicit advance: ${quantity(j.estimated_g)} g; price ${quantity(j.priced)} ${j.currency} (${j.pricing})\n")
     for t in j.tools {
@@ -75,6 +79,7 @@ pub fn render(report: Report) -> str {
         let label = if i == 0 { "A" } else { "B" }
         out.push("\n$label [${j.state}] SHA-256 ${j.sha256} · ${j.byte_count} bytes · ${j.lines} lines\n")
         summary(j, mut out)
+        if j.colour is .Some(c) { render_colour(j,c,mut out) }
         for item in j.issues {
             out.push("  ${item.severity} L${item.line} ${item.code} ${item.command}: ${item.affects}\n")
         }

@@ -4,6 +4,9 @@ pub struct Options {
     pub a: ImportChoice = ImportChoice {},
     pub b: ImportChoice = ImportChoice {},
     pub json: bool = false,
+    pub insights: bool = false,
+    pub stream: bool = false,
+    pub scenario: Option<StudyPlan> = .None,
     pub policy: TowerPolicy = .Profile,
     pub rates: Vec<Rate> = [],
     pub split: Option<u64> = .None,
@@ -14,12 +17,34 @@ priv fn options(args: Vec<str>) -> Option<Options> {
     let o = Options {}
     let at: u64 = 0
     let positional = false
+    let text_mode = false
+    let scenario = ""
+    let left = ""
+    let right = ""
+    let compatible = false
     while at < args.len() {
         let v = args[at]
         at += 1
         if !positional && v == "--" { positional = true }
         else if !positional && v == "--json" { o.json = true }
-        else if !positional && v == "--text" { o.json = false }
+        else if !positional && v == "--text" { o.json = false; text_mode = true }
+        else if !positional && (v == "--insights" || v == "--insights-stream") {
+            if o.insights { return .None }
+            o.insights = true
+            o.stream = v == "--insights-stream"
+        }
+        else if !positional && (v == "--scenario" || v == "--batch-a" || v == "--batch-b") {
+            if at >= args.len() || args[at].is_empty() || args[at].len() > 64 { return .None }
+            if v == "--scenario" && scenario.is_empty() { scenario = args[at].clone() }
+            else if v == "--batch-a" && left.is_empty() { left = args[at].clone() }
+            else if v == "--batch-b" && right.is_empty() { right = args[at].clone() }
+            else { return .None }
+            at += 1
+        }
+        else if !positional && v == "--compatible-flush" {
+            if compatible { return .None }
+            compatible = true
+        }
         else if !positional && v == "--process-details" {
             o.a.process_details = true
             o.b.process_details = true
@@ -40,6 +65,9 @@ priv fn options(args: Vec<str>) -> Option<Options> {
             o.split = index_value(args[at], INPUT_MAX)
             if o.split.is_none() { return .None }
             at += 1
+        } else if !positional && v == "--colour-details" {
+            o.a.colour_details = true
+            o.b.colour_details = true
         } else if !positional && v == "--price" {
             if at >= args.len() || !add_rate(args[at], mut o.rates) { return .None }
             at += 1
@@ -62,6 +90,13 @@ priv fn options(args: Vec<str>) -> Option<Options> {
         (o.paths.len() == 2 && o.paths[0] == "-" && o.paths[1] == "-") { return .None }
     if o.split.is_none() && o.paths.len() < 2 &&
         (o.b.slicer != "auto" || o.b.printer != "auto") { return .None }
+    if !scenario.is_empty() || !left.is_empty() || !right.is_empty() || compatible {
+        if text_mode || o.insights || o.a.colour_details || (o.split.is_none() && o.paths.len() != 2) { return .None }
+        o.scenario = study_plan(scenario,left,right,compatible)
+        if o.scenario.is_none() { return .None }
+        o.a.colour_details = true
+        o.b.colour_details = true
+    }
     .Some(o)
 }
 
@@ -71,7 +106,7 @@ priv fn unreadable() -> Job {
     bad
 }
 
-pub fn read_job(path: str, options: Options, choice: ImportChoice) -> Job needs { std.sys.Fs, std.sys.Stdio } {
+pub fn read_job(path: str, options: Options, choice: ImportChoice, mut marks: PhaseMarks) -> Job needs { std.sys.Fs, std.sys.Stdio } {
     let data = std.bytes.Bytes.new()
     let ok = if path == "-" {
         read_pipe(INPUT_MAX, mut data) ?? false
@@ -79,10 +114,10 @@ pub fn read_job(path: str, options: Options, choice: ImportChoice) -> Job needs 
         read_local(path, mut data) ?? false
     }
     if !ok { return unreadable() }
-    import_plan(data.view_of(), options.policy, options.rates, choice)
+    import_marked(data.view_of(), options.policy, options.rates, choice, mut marks)
 }
 
-pub fn run(options: Options) -> Report needs { std.sys.Fs, std.sys.Stdio } {
+pub fn run(options: Options, mut a: PhaseMarks, mut b: PhaseMarks) -> Report needs { std.sys.Fs, std.sys.Stdio } {
     let report = Report {}
     if options.split is .Some(n) {
         let data = std.bytes.Bytes.new()
@@ -92,42 +127,19 @@ pub fn run(options: Options) -> Report needs { std.sys.Fs, std.sys.Stdio } {
             return report
         }
         let bytes = data.view_of()
-        report.jobs.push(import_plan(bytes[..n], options.policy, options.rates, options.a))
+        report.jobs.push(import_marked(bytes[..n], options.policy, options.rates, options.a, mut a))
         // A complete first frame remains usable even when the bounded read of
         // B overflowed. Never analyze or fingerprint a truncated B prefix.
         if ok {
-            report.jobs.push(import_plan(bytes[n..], options.policy, options.rates, options.b))
+            report.jobs.push(import_marked(bytes[n..], options.policy, options.rates, options.b, mut b))
         } else { report.jobs.push(unreadable()) }
     } else {
-        report.jobs.push(read_job(options.paths[0],options,options.a))
+        report.jobs.push(read_job(options.paths[0],options,options.a,mut a))
         if options.paths.len() > 1 {
-            report.jobs.push(read_job(options.paths[1],options,options.b))
+            report.jobs.push(read_job(options.paths[1],options,options.b,mut b))
         }
     }
-    // Early rejection can precede import_slicer. Never label a rejected
-    // export as a CC2 trace or invent a successful profile binding.
-    if (report.jobs.any { j => j.state == "invalid" || !fact(j,"import_slicer").is_empty() }) {
-        report.rules = "exports/1"
-        if (report.jobs.any { j => j.moves.any { m => m.arc.is_some() } }) {
-            report.rules = "exports/2"
-            report.assumptions.push("P1S G17 XY arcs use relative IJ and signed radians. Timing uses start radius. Marked E can include recovery and excludes unresolved terms.")
-        }
-        report.assumptions[0] = "Profile mm; tool-local E and recovery, not measured. Single-extruder Marlin defaults to T0 and G90/G91 set E mode. Griffin machine prime excluded."
-        report.assumptions.push("Cura marker 0 is layer 1; Z from first resolved advance. PrusaSlicer LAYER_CHANGE is authoritative. Profile choices validate imports, not physical devices.")
-        if !(report.jobs.any { j => j.state != "invalid" }) {
-            report.assumptions = ["No accepted input; partial values are not accounting results."]
-        }
-        for i in 0..report.jobs.len() {
-            let side = if i == 0 { "A" } else { "B" }
-            let model = if report.jobs[i].state == "invalid" { "invalid input" } else { accounting_model(report.jobs[i]) }
-            report.assumptions.push("${side}: ${model}")
-        }
-    }
-    if report.jobs.len() == 2 {
-        let delta = compare(report.jobs[0], report.jobs[1])
-        report.comparison = .Some(delta)
-    }
-    report
+    finish_report(move report)
 }
 
 pub fn exit_code(report: Report) -> u8 {
@@ -142,7 +154,8 @@ pub fn exit_code(report: Report) -> u8 {
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
     fails { std.sys.IoError } {
     let args = std.os.args()
-    let usage = "usage: kessho [--json|--text] [--process-details] [--slicer-a auto|cura|prusa|elegoo|orca|bambu] [--printer-a auto|ender3|neptune3|s5|s7|cc2|p1s] [--slicer-b ID] [--printer-b ID] [--price TOOL:CUR:PER_KG] [--tower profile|include|skip|unknown] [--] FILE|- [FILE|-] or --pair-stdin BYTES_A"
+    let usage = "usage: kessho [--json|--text|--insights] [--process-details] [--slicer-a auto|cura|prusa|elegoo|orca|bambu] [--printer-a auto|ender3|neptune3|s5|s7|cc2|p1s] [--slicer-b ID] [--printer-b ID] [--colour-details] [--scenario FACTOR:OUTPUT:CONTROLS --batch-a COPIES:GOOD:MINUTES:SETTING --batch-b SPEC [--compatible-flush]] [--price TOOL:CUR:PER_KG] [--tower profile|include|skip|unknown] [--] FILE|- [FILE|-] or --pair-stdin BYTES_A or --frontier-stdin"
+    if args.len() == 1 && args[0] == "--frontier-stdin" { return frontier_cli()? }
     if args.len() == 1 && args[0] == "--help" {
         std.sys.Stdio.write_out("$usage\n")?
         return 0
@@ -151,8 +164,21 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
         std.sys.Stdio.eprintln(usage)
         return 2
     }
-    let report = run(o)
-    let result = if o.json { std.json.encode(report) } else { render(report) }
+    let a = PhaseMarks { enabled: o.insights || o.scenario.is_some() }
+    let b = PhaseMarks { enabled: o.insights || o.scenario.is_some() }
+    let report = run(o,mut a,mut b)
+    if o.scenario is .Some(p) {
+        std.sys.Stdio.write_out(std.json.encode(study(report,p,a,b,o)))?
+        std.sys.Stdio.write_out("\n")?
+        return exit_code(report)
+    }
+    if o.insights {
+        let details = std.json.encode(insights(report,a,b))
+        std.sys.Stdio.write_out(details)?
+        std.sys.Stdio.write_out("\n")?
+        if !o.stream { return exit_code(report) }
+    }
+    let result = if o.json || o.stream { std.json.encode(report) } else { render(report) }
     std.sys.Stdio.write_out(result)?
     std.sys.Stdio.write_out("\n")?
     exit_code(report)

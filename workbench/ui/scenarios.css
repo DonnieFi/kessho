@@ -1,0 +1,52 @@
+dialog:has(.scenarioBody) {width:min(840px,96vw);max-height:95dvh;padding:18px 22px}
+dialog:has(.scenarioBody) .dialog-head {margin-bottom:12px}
+.scenarioOpen {width:100%;height:34px;font-size:13px;margin:7px 0}
+.scenarioBody,.scenarioSide,.scenarioCaveat {display:grid;gap:10px;overflow-wrap:anywhere}
+.scenarioBody .hint {font-size:13px;line-height:1.45}
+.scenarioBody label {margin:0;gap:5px;font-size:13px}
+.scenarioBody input[type=number],.scenarioBody select {padding:8px 9px;font-size:13px}
+.scenarioPair,.scenarioQuestion,.scenarioCounts {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.scenarioQuestion {grid-template-columns:minmax(170px,1fr) 2fr;align-items:center}
+.scenarioCounts {grid-template-columns:repeat(3,1fr)}
+.scenarioSide,.scenarioCaveat {padding:12px 14px;border-radius:8px;background:var(--surface);align-content:start;gap:7px;font-size:13px}
+.scenarioCaveat {border-left:3px solid var(--amber)}
+.scenarioCaveat li {color:var(--amber);line-height:1.35;margin:0}
+.scenarioBody .scenarioCheck,.scenarioActions,.scenarioModes {display:flex;gap:8px;align-items:center}
+.scenarioBody .scenarioCheck input {flex:none;accent-color:var(--mint)}
+.scenarioActions,.scenarioModes {flex-wrap:wrap}
+form .scenarioActions {justify-content:flex-end}
+.scenarioActions button,.scenarioModes button {height:34px;padding:0 13px;font-size:13px}
+.scenarioModes button {background:#11161b;color:var(--label);border:1px solid var(--line)}
+.scenarioModes [aria-pressed=true] {background:#183534;color:var(--mint);border-color:#297465}
+.scenarioLedger {border-collapse:collapse;table-layout:fixed;width:100%;font-size:13px}
+.scenarioLedger th,.scenarioLedger td {padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
+.scenarioLedger th:first-child {width:30%}
+.scenarioLedger th .hint {display:block;font-size:12px;font-weight:450}
+.scenarioLedger thead {color:var(--label)}
+.scenarioLedger tr>:last-child {text-align:right}
+.scenarioLine {justify-content:flex-start;flex-wrap:wrap;gap:3px 8px;white-space:normal}
+.scenarioLine code,.scenarioStatus,.scenarioBody summary {color:var(--mint)}
+.scenarioBody summary {cursor:pointer}
+.scenarioStatus {font-size:13px}
+.scenarioStatus:has(span:empty) {display:none}
+.scenarioBody details>*+* {margin-top:10px}
+.scenarioBody details>code {display:block;margin-top:2px}
+.scenarioRate {border-top:1px solid var(--line);padding-top:6px}
+@media(max-width:700px) {
+  dialog:has(.scenarioBody) {padding:14px}
+  .scenarioPair,.scenarioQuestion {grid-template-columns:1fr}
+  .scenarioLedger th,.scenarioLedger td {font-size:12px;padding:5px 3px}
+}
+dialog .scenarioBody details .hint {margin:0}
+.scenarioBody details>code+.hint {margin-top:8px}
+.scenarioBody details>.scenarioPair {margin-bottom:10px}
+@media(max-height:560px) {
+  dialog:has(.scenarioBody) {padding:12px 16px}
+  dialog:has(.scenarioBody) .dialog-head {margin-bottom:6px}
+  .scenarioBody {gap:7px}
+  .scenarioSide,.scenarioCaveat {padding:7px 10px;gap:3px}
+  .scenarioBody .hint {font-size:12px;line-height:1.35}
+  .scenarioLedger th,.scenarioLedger td {padding:4px 6px}
+  .scenarioLedger th .hint {display:inline;padding-left:5px}
+  .scenarioActions button,.scenarioModes button {height:30px}
+}

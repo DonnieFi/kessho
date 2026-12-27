@@ -145,6 +145,8 @@ pub struct Target {
 @derive(std.Json)
 pub struct Job {
     @std.Json(omit_empty)
+    pub colour: Option<ColourEvidence> = .None,
+    @std.Json(omit_empty)
     pub marked_e: Option<CommandE> = .None,
     pub sha256: str,
     pub byte_count: u64,

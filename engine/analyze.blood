@@ -11,6 +11,12 @@ pub fn plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>) -> Job {
 }
 
 pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: ImportChoice) -> Job {
+    let marks = PhaseMarks {}
+    import_marked(input,policy,rates,choice,mut marks)
+}
+
+pub fn import_marked(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: ImportChoice,
+    mut marks: PhaseMarks) -> Job {
     let job = identity(input)
     let text = validate(input, mut job)
     if job.state == "invalid" { return job }
@@ -22,6 +28,7 @@ pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: I
     let at: u64 = 0
     let line: u64 = 0
     let commands: u64 = 0
+    let notes = ColourNotes {}
     while at < text.len() && job.state != "invalid" {
         let start = at
         let end = std.bytes.next_line(text, mut at)
@@ -34,6 +41,12 @@ pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: I
         let row = std.text.trim_view(text[start..end])
         if row.starts_with(";") {
             let note = std.text.trim_view(row[1..])
+            if marks.enabled && !state.cursor.config && state.frames.is_empty() {
+                phase_mark(note,line,mut marks)
+            }
+            if choice.colour_details && state.frames.is_empty() {
+                colour_note(note,line,state.cursor.config,mut notes)
+            }
             if state.p1s && note.starts_with("LAYER:") { continue }
             if state.prusa {
                 if state.frames.is_empty() && note == "prusaslicer_config = begin" { state.cursor.config = true; continue }
@@ -118,6 +131,10 @@ pub fn import_plan(input: [u8], policy: TowerPolicy, rates: Vec<Rate>, choice: I
     totals(mut job)
     timing(mut job)
     price(mut job, rates)
+    if choice.colour_details && !state.cura && !state.prusa {
+        let evidence = colour_evidence(job,move notes,state.p1s)
+        job.colour = .Some(evidence)
+    }
     job
 }
 

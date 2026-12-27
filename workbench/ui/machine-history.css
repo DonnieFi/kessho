@@ -1,0 +1,45 @@
+dialog:has(.machineBook) {width:min(750px,94vw);max-height:94vh}
+.machineBook,.machineDetails,.machineSummary,.machinePanel,.machineLink {
+ display:grid;gap:12px;overflow-wrap:anywhere}
+.machinePanel,.machineLink {background:#111820;border:1px solid var(--line);border-radius:9px;padding:14px}
+.machinePanel,.machineDetails,.machineSummary {gap:7px}
+.machineDetail {display:grid;gap:2px;align-content:start}
+.machineDetail b {font-size:13px}
+.machinePair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.machineActions {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.machineActions .hint {margin-left:auto}
+.machineBook button,.machineLink button {height:auto;min-height:36px;padding:7px 12px;font-size:13px;white-space:normal}
+.machineActions [aria-pressed=true] {color:var(--mint);border-color:var(--mint)}
+.machineBook label {color:var(--label);font-size:13px;margin:0;gap:6px}
+.machineBook input,.machineBook select {color:var(--ink);padding:9px 11px}
+.machineBook input[type=date] {background:#11151b;color-scheme:dark;border:1px solid var(--line);width:100%}
+dialog label.machineConsent {display:flex;align-items:center;gap:10px;color:var(--ink)}
+dialog label.machineConsent input {width:16px;height:16px;margin:0}
+.machineLink [role=status] code {display:block}
+.machineBook :disabled {opacity:.48}
+.machineBook [role=alert]:empty {display:none}
+.machineBook code,.machineLink code {white-space:normal}
+.machineEvent {background:#13181e;border:1px solid #303943;border-radius:8px;padding:12px}
+.machineEvent[open] {display:grid;gap:10px}
+.machineEvent summary {cursor:pointer;display:flex;align-items:baseline;gap:9px}
+.machineEvent summary::before {content:'▸';color:var(--mint)}
+.machineEvent[open] summary::before {content:'▾'}
+.machineEvent summary code {flex:none}
+.machineBook .machineEvent summary span {margin:0 0 0 auto}
+.machineEvent summary:focus-visible {outline:2px solid var(--amber);outline-offset:4px}
+.machineEvent .hint {margin:0}
+.machineEvent[open] summary {padding-bottom:9px;border-bottom:1px solid var(--line)}
+@media(max-width:800px) {
+  .workshopping #rail .block {flex:1 1 163px}
+}
+@media(max-width:540px) {
+  dialog:has(.machineBook),dialog:has(.machineLink) {padding:16px}
+  .machineBook {gap:9px}
+  .machinePair {grid-template-columns:1fr}
+  .machinePanel .machinePair {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .machineActions button {flex:1 1 110px}
+  .machineEvent summary {flex-wrap:wrap;gap:5px}
+  .machineEvent summary b {flex:1 0 70%}
+  .machineEvent summary span {flex-basis:100%}
+  .machineActions .hint {margin-left:0}
+}
